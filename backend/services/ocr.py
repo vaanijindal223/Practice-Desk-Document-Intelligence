@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import tempfile
 from typing import Optional
 
@@ -68,6 +69,127 @@ def preprocess(image_bytes: bytes, scale: float = 2.0) -> bytes:
         return encoded.tobytes()
 
 
+def _token_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _line_groups(words: list[dict]) -> list[list[tuple[int, dict]]]:
+    groups: dict[tuple, list[tuple[int, dict]]] = {}
+    for index, word in enumerate(words):
+        groups.setdefault(word["line"], []).append((index, word))
+    return list(groups.values())
+
+
+def _label_needs_value(line: list[tuple[int, dict]]) -> bool:
+    """True when a recognised label is followed by another label or nothing."""
+    for position, (_, word) in enumerate(line):
+        if not word["text"].endswith(":"):
+            continue
+        rest = [candidate for _, candidate in line[position + 1:]]
+        if not rest:
+            return True
+        lookahead = rest[:3]
+        if any(candidate["text"].endswith(":") for candidate in lookahead) and not any(
+            re.search(r"\d", candidate["text"]) for candidate in lookahead
+        ):
+            return True
+    return False
+
+
+def _secondary_words(image, crop_box: tuple[int, int, int, int], scale: int = 3) -> list[dict]:
+    """OCR a label line again at higher resolution; boxes map back to the page."""
+    x0, y0, x1, y1 = crop_box
+    crop = image.crop(crop_box)
+    if crop.width < 8 or crop.height < 8:
+        return []
+    enlarged = crop.resize((crop.width * scale, crop.height * scale), Image.Resampling.LANCZOS)
+    try:
+        data = pytesseract.image_to_data(
+            enlarged,
+            config="--oem 3 --psm 7",
+            output_type=pytesseract.Output.DICT,
+            timeout=30,
+        )
+    except Exception:
+        return []
+    words = []
+    for index, value in enumerate(data.get("text", [])):
+        text = str(value).strip()
+        if not text:
+            continue
+        confidence = float(data["conf"][index])
+        if confidence < 25:
+            continue
+        words.append(
+            {
+                "text": text,
+                "confidence": confidence,
+                "bbox": [
+                    int(round(x0 + data["left"][index] / scale)),
+                    int(round(y0 + data["top"][index] / scale)),
+                    int(round(data["width"][index] / scale)),
+                    int(round(data["height"][index] / scale)),
+                ],
+                "line": None,
+            }
+        )
+    return words
+
+
+def _recover_label_values(image, words: list[dict]) -> list[dict]:
+    """Re-OCR lines whose label has no value and merge only newly seen tokens."""
+    insertions: dict[int, list[dict]] = {}
+    known = {_token_key(word["text"]) for word in words}
+    for line in _line_groups(words):
+        if not _label_needs_value(line):
+            continue
+        left = min(word["bbox"][0] for _, word in line)
+        top = min(word["bbox"][1] for _, word in line)
+        bottom = max(word["bbox"][1] + word["bbox"][3] for _, word in line)
+        # Generous padding and full line width: Tesseract's line model degrades on tight crops.
+        crop_box = (
+            max(0, left - 48),
+            max(0, top - 12),
+            image.width,
+            min(image.height, bottom + 8),
+        )
+        secondary = _secondary_words(image, crop_box)
+        if not secondary:
+            continue
+        for label_index, label in line:
+            if not label["text"].endswith(":"):
+                continue
+            label_key = _token_key(label["text"])
+            match = next(
+                (position for position, word in enumerate(secondary) if _token_key(word["text"]) == label_key),
+                None,
+            )
+            if match is None:
+                continue
+            future = {_token_key(word["text"]) for word in words[label_index + 1:]}
+            gap = []
+            for word in secondary[match + 1:]:
+                key = _token_key(word["text"])
+                if not key:
+                    continue
+                if key in future or word["text"].endswith(":") or len(gap) >= 6:
+                    break
+                gap.append(word)
+            for word in gap:
+                key = _token_key(word["text"])
+                if not key or key in known:
+                    continue
+                known.add(key)
+                insertions.setdefault(label_index, []).append(word)
+    if not insertions:
+        return words
+    merged = list(words)
+    for index in sorted(insertions, reverse=True):
+        for word in reversed(insertions[index]):
+            merged.insert(index + 1, word)
+    return merged
+
+
 def ocr_image(image_bytes: bytes, scale: float = 2.0) -> dict:
     """Return OCR text and word boxes for one image (one page/region)."""
     if not tesseract_available():
@@ -93,16 +215,12 @@ def ocr_image(image_bytes: bytes, scale: float = 2.0) -> dict:
             output_type=pytesseract.Output.DICT,
             timeout=30,
         )
-        words = []
-        confidences = []
+        raw_words = []
         for i, word in enumerate(data.get("text", [])):
             value = str(word).strip()
             if not value:
                 continue
-            confidence = float(data["conf"][i])
-            if confidence < 25:
-                continue
-            words.append(
+            raw_words.append(
                 {
                     "text": value,
                     "bbox": [
@@ -111,10 +229,18 @@ def ocr_image(image_bytes: bytes, scale: float = 2.0) -> dict:
                         int(data["width"][i]),
                         int(data["height"][i]),
                     ],
-                    "confidence": confidence,
+                    "confidence": float(data["conf"][i]),
+                    "line": (data["block_num"][i], data["par_num"][i], data["line_num"][i]),
                 }
             )
-            confidences.append(confidence)
+        recovered = _recover_label_values(image, raw_words)
+        words = []
+        confidences = []
+        for word in recovered:
+            if word["confidence"] < 25:
+                continue
+            words.append({key: value for key, value in word.items() if key != "line"})
+            confidences.append(word["confidence"])
         text = " ".join(w["text"] for w in words)
         return {
             "text": text,

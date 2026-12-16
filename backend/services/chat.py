@@ -12,11 +12,81 @@ from . import cache, indexing, retrieval
 
 NO_ANSWER = "Not found in the indexed documents."
 
+# Generic term groups so natural-language wording maps onto document wording
+# without conflating distinct roles (supplier vs manufacturer vs GST registrant).
+_TERM_GROUPS = {
+    "supplier": {"supplier", "supplied", "supplies", "supply", "vendor", "seller", "distributor", "sold"},
+    "manufacturer": {"manufacturer", "manufactured", "manufacturing", "maker", "made", "producer", "produced"},
+}
+
+
+def _question_terms(question: str) -> list[str]:
+    terms = retrieval.normalize_query(question).split()
+    lowered = set(re.findall(r"[a-z0-9]+", question.lower()))
+    for canonical, variants in _TERM_GROUPS.items():
+        if lowered & variants:
+            terms.append(canonical)
+    return list(dict.fromkeys(terms))
+
+
+def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
+    """Answer role questions (supplier/manufacturer/GSTIN) from structured fields."""
+    tokens = set(re.findall(r"[a-z0-9]+", question.lower()))
+    doc_ids = list(dict.fromkeys(item["document_id"] for item in items))
+    if not doc_ids:
+        return None
+    names = {item["document_id"]: item["document_name"] for item in items}
+    conn = database.connect()
+    try:
+        placeholders = ",".join("?" for _ in doc_ids)
+        rows = conn.execute(
+            "SELECT document_id, field_name, field_value, page_number FROM invoice_fields "
+            f"WHERE document_id IN ({placeholders}) AND field_value IS NOT NULL",
+            doc_ids,
+        ).fetchall()
+    finally:
+        conn.close()
+    fields: dict[str, dict[str, tuple]] = {}
+    for row in rows:
+        fields.setdefault(row["document_id"], {})[row["field_name"]] = (
+            row["field_value"],
+            row["page_number"],
+        )
+    if not fields:
+        return None
+    doc_id = max(fields, key=lambda d: len(fields[d]))
+    values = fields[doc_id]
+    label = names.get(doc_id, "document")
+
+    def cite(name: str) -> str:
+        value, page = values[name]
+        return f"{value} - {label} p.{page}"
+
+    wants_supplier = bool(tokens & _TERM_GROUPS["supplier"])
+    wants_manufacturer = bool(tokens & _TERM_GROUPS["manufacturer"])
+    wants_gstin = "gstin" in tokens or ("gst" in tokens and bool(tokens & {"number", "registration", "registrant"}))
+    lines = []
+    if wants_supplier and "vendor" in values:
+        lines.append(f"Supplier (seller/distributor): {cite('vendor')}")
+    if wants_manufacturer and "manufacturer" in values:
+        lines.append(f"Manufacturer: {cite('manufacturer')}")
+    if wants_gstin and "gstin" in values:
+        lines.append(f"GSTIN on this document: {cite('gstin')}")
+    if wants_supplier and wants_manufacturer and "same" in tokens and "vendor" in values and "manufacturer" in values:
+        same = values["vendor"][0].strip().lower() == values["manufacturer"][0].strip().lower()
+        lines.insert(
+            0,
+            "Yes, the supplier and manufacturer are the same company."
+            if same
+            else f"No - the supplier is {values['vendor'][0]} while the manufacturer is {values['manufacturer'][0]}.",
+        )
+    return "\n".join(lines) if lines else None
+
 
 def _answer_from_evidence(question: str, items: list[dict[str, Any]]) -> str:
     if not items:
         return NO_ANSWER
-    q = retrieval.normalize_query(question).split()
+    q = _question_terms(question)
     best = max(
         items,
         key=lambda item: sum(1 for term in q if term in item["passage"].lower()) - 0.01 * abs(item["rank"]),
@@ -132,7 +202,11 @@ def answer_question(
 
     result = retrieval.retrieve(question, workspace["id"], document_id)
     items = result["items"]
-    answer = _gemini_answer(question, items) or _answer_from_evidence(question, items)
+    answer = (
+        _field_answer(question, items)
+        or _gemini_answer(question, items)
+        or _answer_from_evidence(question, items)
+    )
     evidence = [
         {
             "document_id": item["document_id"],

@@ -306,3 +306,25 @@ def test_workspace_members_listing(client):
     users = client.get(f"/api/workspaces/{ws}/users", headers=owner).json()
     assert [u["email"] for u in users] == ["members-acc@example.com"]
     assert users[0]["role_in_workspace"] == "accountant"
+
+
+def test_natural_language_supplier_question(client):
+    """Regression: 'Who supplied our steel?' must answer from the steel invoice fields."""
+    headers = register(client, "supplierq@example.com", "Supplier Question Firm")
+    firm = client.get("/api/firms", headers=headers).json()[0]["id"]
+    ws = client.post(
+        "/api/workspaces", headers=headers, params={"firm_id": firm}, json={"name": "Meridian Venue Works"}
+    ).json()["id"]
+    doc = upload(client, headers, ws, FIXTURES / "02_Meridian_Venue_Works" / "01_steel_distributor_invoice.pdf")
+    result = wait_ready(client, headers, doc["id"])
+    assert result["status"] == "ready", result
+    assert result["stage"] == "completed", result
+    answer = client.post(
+        f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "Who supplied our steel?"}
+    ).json()
+    assert "Rivetlane Metals Distribution" in answer["answer"], answer
+    assert answer["evidence"], answer
+    manufacturer = client.post(
+        f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "Who manufactured the steel?"}
+    ).json()
+    assert "Arcbeam Rolling Works" in manufacturer["answer"], manufacturer

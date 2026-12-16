@@ -45,6 +45,9 @@ def recover_interrupted_jobs() -> int:
                 (row["id"],),
             )
             recovered += 1
+        # One-time-safe migration: completed documents must not keep the indexing stage.
+        conn.execute("UPDATE documents SET stage='completed' WHERE status='ready' AND stage='indexing'")
+        conn.execute("UPDATE jobs SET stage='completed' WHERE state='ready' AND stage='indexing'")
     return recovered
 
 
@@ -199,8 +202,8 @@ def process_job(job: dict) -> None:
         _set_job(job["id"], "processing", "indexing")
         chunks = indexing.build_chunks(document_id, job["workspace_id"], extracted["pages"])
         indexing.publish_document_index(document_id, job["workspace_id"], chunks)
-        _set_document(document_id, "ready", "indexing")
-        _set_job(job["id"], "ready", "indexing")
+        _set_document(document_id, "ready", "completed")
+        _set_job(job["id"], "ready", "completed")
         logger.info("Processed document %s (%s chunks)", document_id, len(chunks))
     except Exception as exc:
         message = str(exc)[:400]

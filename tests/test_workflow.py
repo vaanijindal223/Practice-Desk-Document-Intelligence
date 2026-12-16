@@ -321,15 +321,86 @@ def test_natural_language_supplier_question(client):
     credit = upload(client, headers, ws, FIXTURES / "02_Meridian_Venue_Works" / "02_credit_note_with_original_reference.pdf")
     assert wait_ready(client, headers, credit["id"])["status"] == "ready"
     assert result["stage"] == "completed", result
+    for extra_name in ("02_credit_note_with_original_reference.pdf", "03_manufacturer_registration_scan.pdf", "04_GST_sectionwise_invoice_register.pdf"):
+        extra = upload(client, headers, ws, FIXTURES / "02_Meridian_Venue_Works" / extra_name)
+        assert wait_ready(client, headers, extra["id"])["status"] == "ready"
     answer = client.post(
         f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "Who supplied our steel?"}
     ).json()
     assert "Rivetlane Metals Distribution" in answer["answer"], answer
-    assert answer["evidence"], answer
+    assert any(
+        e["document_name"] == "01_steel_distributor_invoice.pdf" and e["page_number"] == 1
+        for e in answer["evidence"]
+    ), answer
     manufacturer = client.post(
         f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "Who manufactured the steel?"}
     ).json()
     assert "Arcbeam Rolling Works" in manufacturer["answer"], manufacturer
+    comparison = client.post(
+        f"/api/workspaces/{ws}/chat",
+        headers=headers,
+        json={"question": "Are the supplier and manufacturer the same company?"},
+    ).json()
+    assert comparison["answer"].startswith("No"), comparison
+    assert "Rivetlane Metals Distribution" in comparison["answer"], comparison
+    assert "Arcbeam Rolling Works" in comparison["answer"], comparison
+    for gstin_question in ("What is the manufacturer's GSTIN?", "What is the GSTIN of the manufacturer?"):
+        gstin = client.post(
+            f"/api/workspaces/{ws}/chat", headers=headers, json={"question": gstin_question}
+        ).json()
+        assert "OSDEMOX0105A1ZX" in gstin["answer"], (gstin_question, gstin)
+        assert "03_manufacturer_registration_scan.pdf" in gstin["answer"], (gstin_question, gstin)
+    supplier_gstin = client.post(
+        f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "What is the supplier's GSTIN?"}
+    ).json()
+    assert "05DEMOX0071R1ZX" in supplier_gstin["answer"], supplier_gstin
+    assert "OSDEMOX0105A1ZX" not in supplier_gstin["answer"], supplier_gstin
+    unrelated = client.post(
+        f"/api/workspaces/{ws}/chat",
+        headers=headers,
+        json={"question": "What is the warranty period for the office chairs?"},
+    ).json()
+    assert unrelated["answer"] == "Not found in the indexed documents.", unrelated
+
+
+def test_meridian_answers_stable_across_insertion_order(client):
+    """Regression: role/GSTIN answers must not depend on document insertion order."""
+    headers = register(client, "supplierorder@example.com", "Supplier Order Firm")
+    firm = client.get("/api/firms", headers=headers).json()[0]["id"]
+    ws = client.post(
+        "/api/workspaces", headers=headers, params={"firm_id": firm}, json={"name": "Meridian Venue Works"}
+    ).json()["id"]
+    for name in (
+        "04_GST_sectionwise_invoice_register.pdf",
+        "03_manufacturer_registration_scan.pdf",
+        "02_credit_note_with_original_reference.pdf",
+        "01_steel_distributor_invoice.pdf",
+    ):
+        doc = upload(client, headers, ws, FIXTURES / "02_Meridian_Venue_Works" / name)
+        assert wait_ready(client, headers, doc["id"])["status"] == "ready"
+    expected = {
+        "Who supplied our steel?": ["Rivetlane Metals Distribution"],
+        "Who manufactured the steel?": ["Arcbeam Rolling Works"],
+        "Are the supplier and manufacturer the same company?": [
+            "No",
+            "Rivetlane Metals Distribution",
+            "Arcbeam Rolling Works",
+        ],
+        "What is the manufacturer's GSTIN?": [
+            "OSDEMOX0105A1ZX",
+            "03_manufacturer_registration_scan.pdf",
+        ],
+        "What is the GSTIN of the manufacturer?": [
+            "OSDEMOX0105A1ZX",
+            "03_manufacturer_registration_scan.pdf",
+        ],
+    }
+    for question, needles in expected.items():
+        answer = client.post(
+            f"/api/workspaces/{ws}/chat", headers=headers, json={"question": question}
+        ).json()
+        for needle in needles:
+            assert needle in answer["answer"], (question, answer)
     unrelated = client.post(
         f"/api/workspaces/{ws}/chat",
         headers=headers,

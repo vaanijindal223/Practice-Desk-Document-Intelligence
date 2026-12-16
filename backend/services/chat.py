@@ -50,8 +50,15 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
             f"WHERE document_id IN ({placeholders}) AND field_value IS NOT NULL",
             doc_ids,
         ).fetchall()
+        page_rows = conn.execute(
+            f"SELECT document_id, text FROM document_pages WHERE document_id IN ({placeholders})",
+            doc_ids,
+        ).fetchall()
     finally:
         conn.close()
+    texts: dict[str, str] = {}
+    for row in page_rows:
+        texts[row["document_id"]] = texts.get(row["document_id"], "") + "\n" + row["text"]
     fields: dict[str, dict[str, tuple]] = {}
     for row in rows:
         fields.setdefault(row["document_id"], {})[row["field_name"]] = (
@@ -95,10 +102,10 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
         return [item["passage"].lower() for item in items if item["document_id"] == candidate]
 
     def _subject_hits(candidate: str) -> int:
-        # Subject occurrences across distinct passages/pages, not only distinct terms.
-        return sum(
-            passage.count(term) for passage in _passages(candidate) for term in content_terms
-        )
+        # Subject occurrences in the document text, not only in the chunks FTS returned:
+        # a document can be about the subject even when the matching chunks are headers.
+        text = texts.get(candidate, "").lower()
+        return sum(text.count(term) for term in content_terms)
 
     def _corroborated(candidate: str) -> int:
         # A requested field counts only when its value appears in a passage that
@@ -120,13 +127,91 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
         ranks = [item["rank"] for item in items if item["document_id"] == candidate]
         return min(ranks) if ranks else 10**6
 
+    def _is_registration(candidate: str) -> bool:
+        text = texts.get(candidate, "").lower()
+        registration = sum(
+            marker in text for marker in ("registrant", "legal name", "trade name", "constitution", "registration")
+        )
+        transaction = sum(
+            marker in text for marker in ("tax invoice", "invoice no", "supplier", "bill to", "delivery note", "amount")
+        )
+        return registration >= 2 and registration > transaction
+
     relevant = [d for d in fields if not content_terms or _subject_hits(d) > 0]
     if not relevant:
         return None
+
+    def _role_ok(candidate: str, name: str) -> bool:
+        # A registration document's "vendor" is the registrant, not a transaction supplier.
+        return not (name == "vendor" and _is_registration(candidate))
+
+    def _same_entity(owner: str, entity: str) -> bool:
+        # Compare significant name tokens so "Trade name: ..." style identities still match.
+        owner_tokens = set(re.findall(r"[a-z0-9]+", owner.lower()))
+        entity_tokens = set(re.findall(r"[a-z0-9]+", entity.lower())) - {
+            "the", "and", "of", "legal", "trade", "name",
+        }
+        return bool(entity_tokens) and entity_tokens <= owner_tokens
+
     ordered = sorted(
         relevant,
         key=lambda d: (-_corroborated(d), -_subject_hits(d), _best_rank(d), -len(fields[d])),
     )
+    supplier_pick = next(
+        ((d, fields[d]["vendor"]) for d in ordered if "vendor" in fields[d] and _role_ok(d, "vendor")),
+        None,
+    )
+    manufacturer_pick = next(
+        ((d, fields[d]["manufacturer"]) for d in ordered if "manufacturer" in fields[d]),
+        None,
+    )
+
+    def _cite(pick: tuple) -> str:
+        candidate, (value, page) = pick
+        return f"{value} - {names.get(candidate, 'document')} p.{page}"
+
+    if wants_supplier and wants_manufacturer and "same" in tokens and supplier_pick and manufacturer_pick:
+        same = supplier_pick[1][0].strip().lower() == manufacturer_pick[1][0].strip().lower()
+        if same:
+            return "Yes, the supplier and manufacturer are the same company."
+        return (
+            f"No - the supplier is {supplier_pick[1][0]} ({_cite(supplier_pick)}) "
+            f"while the manufacturer is {manufacturer_pick[1][0]} ({_cite(manufacturer_pick)})."
+        )
+
+    if wants_gstin and (wants_manufacturer or wants_supplier):
+        # Resolve the requested role to an entity first, then take the GSTIN from a
+        # document whose vendor/registrant identity is that entity.
+        role_entities = []
+        if wants_manufacturer and manufacturer_pick:
+            role_entities.append(("manufacturer", manufacturer_pick[1][0]))
+        if wants_supplier and supplier_pick:
+            role_entities.append(("supplier", supplier_pick[1][0]))
+        gstin_lines = []
+        for role, entity in role_entities:
+            matches: dict[str, tuple[str, int]] = {}
+            for doc_id in ordered:
+                if "gstin" not in fields[doc_id]:
+                    continue
+                owner = fields[doc_id].get("vendor", (None, None))[0]
+                if not owner or not _same_entity(owner, entity):
+                    continue
+                value, page = fields[doc_id]["gstin"]
+                matches.setdefault(value, (doc_id, page))
+            if len(matches) > 1:
+                cited = "; ".join(
+                    f"{value} ({names.get(doc_id, 'document')} p.{page})"
+                    for value, (doc_id, page) in matches.items()
+                )
+                gstin_lines.append(f"Conflicting GSTINs for the {role} {entity}: {cited}")
+            elif matches:
+                value, (doc_id, page) = next(iter(matches.items()))
+                gstin_lines.append(
+                    f"GSTIN for the {role} ({entity}): {value} - {names.get(doc_id, 'document')} p.{page}"
+                )
+        if gstin_lines:
+            return "\n".join(gstin_lines)
+
     for doc_id in ordered:
         values = fields[doc_id]
         label = names.get(doc_id, "document")
@@ -136,14 +221,7 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
             return f"{value} - {label} p.{page}"
 
         lines = []
-        if wants_supplier and wants_manufacturer and "same" in tokens and "vendor" in values and "manufacturer" in values:
-            same = values["vendor"][0].strip().lower() == values["manufacturer"][0].strip().lower()
-            lines.append(
-                "Yes, the supplier and manufacturer are the same company."
-                if same
-                else f"No - the supplier is {values['vendor'][0]} while the manufacturer is {values['manufacturer'][0]}."
-            )
-        if wants_supplier and "vendor" in values:
+        if wants_supplier and "vendor" in values and _role_ok(doc_id, "vendor"):
             lines.append(f"Supplier (seller/distributor): {cite('vendor')}")
         if wants_manufacturer and "manufacturer" in values:
             lines.append(f"Manufacturer: {cite('manufacturer')}")

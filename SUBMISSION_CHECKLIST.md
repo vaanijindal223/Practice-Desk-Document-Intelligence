@@ -1,35 +1,35 @@
-ï»¿# Submission Checklist
+# Submission Checklist
 
 Status snapshot: local prototype complete and tested; **public repository and
 deployments are pending user approval/authentication**. Nothing below is claimed as
 done until it is verified.
 
-## Deliverable 1 â€“ Live demo link
+## Deliverable 1 – Live demo link
 
 - Public Streamlit URL: **https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app/**
 - Verified: the deployed app loads, and registration/login reaches the Railway backend
   (signed-in session observed in the live app).
 - Local demo: `http://127.0.0.1:8501` (backend `http://127.0.0.1:8000`)
 
-## Deliverable 2 â€“ Public GitHub repository
+## Deliverable 2 – Public GitHub repository
 
 - Repository: **https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence**
 - Commit SHA: recorded in the final release commit (`git rev-parse v1.0.0`)
 - Release tag: **v1.0.0** (re-tagged on the final verified commit)
 
-## Deliverable 3 â€“ HLD
+## Deliverable 3 – HLD
 
 - [HLD/High_Level_Design.md](HLD/High_Level_Design.md)
 - [HLD/Architecture_Diagram.md](HLD/Architecture_Diagram.md)
 
-## Deliverable 4 â€“ LLD
+## Deliverable 4 – LLD
 
 - [LLD/Low_Level_Design.md](LLD/Low_Level_Design.md)
 - [LLD/API_Contracts.md](LLD/API_Contracts.md)
 - [LLD/Database_Design.md](LLD/Database_Design.md)
 - [LLD/Sequence_Diagram.md](LLD/Sequence_Diagram.md)
 
-## Deliverable 5 â€“ Evidence and evaluation
+## Deliverable 5 – Evidence and evaluation
 
 - [evaluation/Evaluation_Report.md](evaluation/Evaluation_Report.md)
 - [evaluation/Implementation_Notes.md](evaluation/Implementation_Notes.md)
@@ -40,7 +40,7 @@ done until it is verified.
 | Item | Actual result |
 |---|---|
 | Command | `.\.venv\Scripts\python.exe -m pytest -q` |
-| Result | **14 passed, 6 warnings in 28.24s** |
+| Result | **16 passed, 6 warnings in 27.26s** |
 | Suite | `tests/test_workflow.py` |
 
 ## Railway backend URL
@@ -55,9 +55,9 @@ done until it is verified.
 - Frontend deployed: YES (Streamlit Community Cloud)
 - Live frontend to backend connectivity: VERIFIED (registration/login from the live UI)
 - Full live end-to-end verification (upload, OCR, chat, isolation on the deployed
-  instance): IN PROGRESS â€“ repeat the local checks in `docs/DEMO_GUIDE.md` against the
+  instance): IN PROGRESS – repeat the local checks in `docs/DEMO_GUIDE.md` against the
   live URL
-- Local verification: complete (14 automated checks passed; backend `/health` OK)
+- Local verification: complete (16 automated checks passed; backend `/health` OK)
 
 ## Local execution commands
 

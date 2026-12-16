@@ -208,7 +208,8 @@ not committed). Keep some documents un-uploaded for live demos.
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Actual result: **14 passed, 6 warnings in 28.24s**. Details in
+Actual result: **16 passed, 6 warnings in 27.26s** (14 workflow checks plus 2 regression
+tests for first-workspace creation and workspace member listing). Details in
 [`evaluation/Evaluation_Report.md`](evaluation/Evaluation_Report.md).
 
 ## Deployment

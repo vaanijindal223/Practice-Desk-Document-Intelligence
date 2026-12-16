@@ -229,3 +229,19 @@ workspace `index_version`, retrieval config version, model config version.
 ## 16. Upload-to-search sequence
 
 See `LLD/Sequence_Diagram.md`.
+
+## 17. First-time onboarding and workspace management (frontend)
+
+- `main()` no longer calls `st.stop()` when the user has no workspace. Instead it shows
+  a no-workspace navigation (`Get Started`, `Workspace Management`, `Demo Guide`).
+- `page_onboarding()` shows a Welcome screen. Firm owners/admins get a Create Workspace
+  form (firm selector, client name, optional workspace name); other roles see a
+  "contact your administrator" message.
+- `create_workspace_and_open()` creates the workspace through the API, stores it as the
+  active workspace, clears the workspace selector widget state and chat context, and
+  reruns so the dashboard opens immediately.
+- `page_workspace_management()` accepts an optional active workspace, so it also works
+  for a firm with zero workspaces. It lists the firm's workspaces, can open one, lists
+  its members (`GET /api/workspaces/{id}/users`) and adds/updates members.
+- `workspace_selector()` keeps the active workspace in `st.session_state` and clears
+  chat/document selection on switch.

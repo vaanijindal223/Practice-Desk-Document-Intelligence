@@ -5,7 +5,7 @@
 | Item | Value |
 |---|---|
 | Test command | `.\.venv\Scripts\python.exe -m pytest -q` |
-| Actual result | **14 passed, 6 warnings in 28.24s** |
+| Actual result | **16 passed, 6 warnings in 27.26s** |
 | Date of run | 2026-06 (local development session) |
 | Platform | Windows 11, Python 3.11 virtual environment, Tesseract OCR installed |
 | Test file | `tests/test_workflow.py` |
@@ -161,6 +161,26 @@ repeatable: re-running the suite re-executes the whole pipeline.
 - **Status:** PASS
 - **Reproduce:** `pytest -q tests/test_workflow.py::test_health`
 - **Notes:** Used by Railway health checks.
+
+### EV-15 – First workspace creation for a new firm (regression)
+
+- **Test:** `test_first_workspace_creation_for_new_firm`
+- **Input:** A newly registered firm owner with zero workspaces calls `GET /api/workspaces` (empty) and then `POST /api/workspaces?firm_id=...`.
+- **Expected:** The first workspace can be created even though the firm has none, and it is listed afterwards.
+- **Observed:** Passed. (This regressed in the UI: `main()` called `st.stop()` when no workspace existed, hiding all navigation and creation options.)
+- **Status:** PASS
+- **Reproduce:** `pytest -q tests/test_workflow.py::test_first_workspace_creation_for_new_firm`
+- **Notes:** Accompanied by the frontend fix: onboarding screen with a Create Workspace form, and Workspace Management reachable with no active workspace.
+
+### EV-16 – Workspace member listing (regression)
+
+- **Test:** `test_workspace_members_listing`
+- **Input:** An accountant is assigned to a workspace whose ID differs from the firm ID; the owner lists `GET /api/workspaces/{id}/users`.
+- **Expected:** The assigned accountant appears with `role_in_workspace = accountant`.
+- **Observed:** Passed. (Before the fix the SQL joined `firm_memberships.firm_id = workspace_assignments.workspace_id`, which returned no rows whenever workspace ID ≠ firm ID.)
+- **Status:** PASS
+- **Reproduce:** `pytest -q tests/test_workflow.py::test_workspace_members_listing`
+- **Notes:** Fixed in `backend/routes/workspaces.py`.
 
 ---
 

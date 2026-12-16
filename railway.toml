@@ -1,8 +1,9 @@
 # Railway configuration for the Practice Desk backend service.
-# The service is deployed from the repository root and built with backend/Dockerfile.
+# Built from the repository root with the root Dockerfile
+# (backend/Dockerfile remains the local docker-compose image).
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "backend/Dockerfile"
+dockerfilePath = "Dockerfile"
 
 [deploy]
 healthcheckPath = "/health"

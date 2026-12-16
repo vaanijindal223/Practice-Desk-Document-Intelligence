@@ -84,18 +84,15 @@ def _line_groups(words: list[dict]) -> list[list[tuple[int, dict]]]:
     return list(groups.values())
 
 
-def _label_needs_value(line: list[tuple[int, dict]]) -> bool:
+def _label_needs_value(words: list[dict], label_index: int) -> bool:
     """True when a recognised label is followed by another label or nothing."""
-    for position, (_, word) in enumerate(line):
-        if not word["text"].endswith(":"):
-            continue
-        rest = [candidate for _, candidate in line[position + 1:]]
-        if not rest:
-            return True
-        lookahead = rest[:3]
-        if any(candidate["text"].endswith(":") for candidate in lookahead) and not any(
-            re.search(r"\d", candidate["text"]) for candidate in lookahead
-        ):
+    rest = words[label_index + 1:label_index + 7]
+    if not rest:
+        return True
+    for token in rest:
+        if re.search(r"\d", token["text"]):
+            return False
+        if token["text"].endswith(":"):
             return True
     return False
 
@@ -209,7 +206,11 @@ def _recover_label_values(image, words: list[dict], grayscale_factory=None) -> l
     known = {_token_key(word["text"]) for word in words}
     grayscale = None
     for line in _line_groups(words):
-        if not _label_needs_value(line):
+        if not any(
+            _label_needs_value(words, index)
+            for index, word in line
+            if word["text"].endswith(":")
+        ):
             continue
         if grayscale_factory is not None and grayscale is None:
             grayscale = grayscale_factory()
@@ -224,7 +225,7 @@ def _recover_label_values(image, words: list[dict], grayscale_factory=None) -> l
             min(image.height, bottom + 8),
         )
         for label_index, label in line:
-            if not label["text"].endswith(":"):
+            if not label["text"].endswith(":") or not _label_needs_value(words, label_index):
                 continue
             candidates = _value_candidates(image, grayscale, crop_box, _token_key(label["text"]))
             groups: dict[str, list[dict]] = {}

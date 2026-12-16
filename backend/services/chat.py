@@ -18,6 +18,12 @@ _TERM_GROUPS = {
     "supplier": {"supplier", "supplied", "supplies", "supply", "vendor", "seller", "distributor", "sold"},
     "manufacturer": {"manufacturer", "manufactured", "manufacturing", "maker", "made", "producer", "produced"},
 }
+_GENERIC_QUESTION_WORDS = {
+    "who", "what", "which", "when", "where", "why", "how", "our", "the", "a", "an",
+    "is", "are", "was", "were", "of", "in", "on", "for", "to", "and", "or", "please",
+    "tell", "me", "information", "available", "document", "documents", "this", "that",
+    "gst", "number", "registration", "registrant", "same", "company",
+}
 
 
 def _question_terms(question: str) -> list[str]:
@@ -56,6 +62,16 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
         return None
     doc_id = max(fields, key=lambda d: len(fields[d]))
     values = fields[doc_id]
+    # The subject of the question (e.g. "steel") must appear in this document's
+    # retrieved evidence; otherwise the document is unrelated even if it has the field.
+    content_terms = {
+        term for term in tokens
+        if term not in _GENERIC_QUESTION_WORDS
+        and not any(term in variants for variants in _TERM_GROUPS.values())
+    }
+    doc_text = " ".join(item["passage"].lower() for item in items if item["document_id"] == doc_id)
+    if content_terms and not any(term in doc_text for term in content_terms):
+        return None
     label = names.get(doc_id, "document")
 
     def cite(name: str) -> str:

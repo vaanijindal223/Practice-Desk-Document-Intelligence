@@ -328,3 +328,9 @@ def test_natural_language_supplier_question(client):
         f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "Who manufactured the steel?"}
     ).json()
     assert "Arcbeam Rolling Works" in manufacturer["answer"], manufacturer
+    unrelated = client.post(
+        f"/api/workspaces/{ws}/chat",
+        headers=headers,
+        json={"question": "What is the warranty period for the office chairs?"},
+    ).json()
+    assert unrelated["answer"] == "Not found in the indexed documents.", unrelated

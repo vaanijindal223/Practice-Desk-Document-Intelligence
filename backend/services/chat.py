@@ -60,7 +60,33 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
         )
     if not fields:
         return None
-    doc_id = max(fields, key=lambda d: len(fields[d]))
+    wants_supplier = bool(tokens & _TERM_GROUPS["supplier"])
+    wants_manufacturer = bool(tokens & _TERM_GROUPS["manufacturer"])
+    wants_gstin = "gstin" in tokens or ("gst" in tokens and bool(tokens & {"number", "registration", "registrant"}))
+    content_terms = {
+        term for term in tokens
+        if term not in _GENERIC_QUESTION_WORDS
+        and not any(term in variants for variants in _TERM_GROUPS.values())
+    }
+
+    def _subject_hits(candidate: str) -> int:
+        text = " ".join(item["passage"].lower() for item in items if item["document_id"] == candidate)
+        return sum(1 for term in content_terms if term in text)
+
+    def _requested(candidate: str) -> int:
+        wanted = []
+        if wants_supplier:
+            wanted.append("vendor")
+        if wants_manufacturer:
+            wanted.append("manufacturer")
+        if wants_gstin:
+            wanted.append("gstin")
+        return sum(1 for name in wanted if name in fields[candidate])
+
+    relevant = [d for d in fields if not content_terms or _subject_hits(d) > 0]
+    if not relevant:
+        return None
+    doc_id = max(relevant, key=lambda d: (_requested(d), _subject_hits(d), len(fields[d])))
     values = fields[doc_id]
     # The subject of the question (e.g. "steel") must appear in this document's
     # retrieved evidence; otherwise the document is unrelated even if it has the field.

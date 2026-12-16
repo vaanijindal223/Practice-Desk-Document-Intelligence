@@ -51,7 +51,7 @@ def _deskew(gray: np.ndarray) -> np.ndarray:
     return cv2.warpAffine(gray, matrix, (w, h), borderValue=255)
 
 
-def preprocess(image_bytes: bytes, scale: float = 2.0) -> bytes:
+def _page_grayscale(image_bytes: bytes, scale: float = 2.0) -> np.ndarray:
     with Image.open(io.BytesIO(image_bytes)) as im:
         rgb = ImageOps.exif_transpose(im).convert("RGB")
         if scale != 1.0:
@@ -59,14 +59,18 @@ def preprocess(image_bytes: bytes, scale: float = 2.0) -> bytes:
             rgb = rgb.resize(new_size, Image.Resampling.LANCZOS)
         gray = cv2.cvtColor(np.array(rgb), cv2.COLOR_RGB2GRAY)
         gray = _deskew(gray)
-        gray = cv2.fastNlMeansDenoising(gray, None, 8, 7, 21)
-        binary = cv2.adaptiveThreshold(
-            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11
-        )
-        ok, encoded = cv2.imencode(".png", binary)
-        if not ok:
-            raise RuntimeError("Unable to preprocess image")
-        return encoded.tobytes()
+        return cv2.fastNlMeansDenoising(gray, None, 8, 7, 21)
+
+
+def preprocess(image_bytes: bytes, scale: float = 2.0) -> bytes:
+    gray = _page_grayscale(image_bytes, scale)
+    binary = cv2.adaptiveThreshold(
+        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11
+    )
+    ok, encoded = cv2.imencode(".png", binary)
+    if not ok:
+        raise RuntimeError("Unable to preprocess image")
+    return encoded.tobytes()
 
 
 def _token_key(text: str) -> str:
@@ -96,53 +100,119 @@ def _label_needs_value(line: list[tuple[int, dict]]) -> bool:
     return False
 
 
-def _secondary_words(image, crop_box: tuple[int, int, int, int], scale: int = 3) -> list[dict]:
-    """OCR a label line again at higher resolution; boxes map back to the page."""
+def _value_candidates(
+    image,
+    grayscale: np.ndarray | None,
+    crop_box: tuple[int, int, int, int],
+    label_key: str,
+) -> list[dict]:
+    """OCR one label line under several image variants and keep the value tokens."""
     x0, y0, x1, y1 = crop_box
-    crop = image.crop(crop_box)
-    if crop.width < 8 or crop.height < 8:
-        return []
-    enlarged = crop.resize((crop.width * scale, crop.height * scale), Image.Resampling.LANCZOS)
-    try:
-        data = pytesseract.image_to_data(
-            enlarged,
-            config="--oem 3 --psm 7",
-            output_type=pytesseract.Output.DICT,
-            timeout=30,
-        )
-    except Exception:
-        return []
-    words = []
-    for index, value in enumerate(data.get("text", [])):
-        text = str(value).strip()
-        if not text:
-            continue
-        confidence = float(data["conf"][index])
-        if confidence < 25:
-            continue
-        words.append(
-            {
-                "text": text,
-                "confidence": confidence,
-                "bbox": [
-                    int(round(x0 + data["left"][index] / scale)),
-                    int(round(y0 + data["top"][index] / scale)),
-                    int(round(data["width"][index] / scale)),
-                    int(round(data["height"][index] / scale)),
-                ],
-                "line": None,
-            }
-        )
-    return words
+    variants = [("binary", np.array(image.crop(crop_box)))]
+    if grayscale is not None:
+        gray = grayscale[y0:y1, x0:x1]
+        if gray.size:
+            variants.extend(
+                [
+                    ("grayscale", gray),
+                    ("otsu", cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]),
+                    ("threshold", cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)[1]),
+                    (
+                        "clahe",
+                        cv2.threshold(
+                            cv2.createCLAHE(2.0, (8, 8)).apply(gray),
+                            0,
+                            255,
+                            cv2.THRESH_BINARY + cv2.THRESH_OTSU,
+                        )[1],
+                    ),
+                ]
+            )
+    candidates = []
+    for variant_name, variant in variants:
+        for scale in (2, 3):
+            enlarged = cv2.resize(variant, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            try:
+                data = pytesseract.image_to_data(
+                    Image.fromarray(enlarged),
+                    config="--oem 3 --psm 7",
+                    output_type=pytesseract.Output.DICT,
+                    timeout=30,
+                )
+            except Exception:
+                continue
+            tokens = []
+            for index, value in enumerate(data.get("text", [])):
+                text = str(value).strip()
+                if not text:
+                    continue
+                confidence = float(data["conf"][index])
+                if confidence < 25:
+                    continue
+                tokens.append(
+                    {
+                        "text": text,
+                        "confidence": confidence,
+                        "bbox": [
+                            int(data["left"][index]),
+                            int(data["top"][index]),
+                            int(data["width"][index]),
+                            int(data["height"][index]),
+                        ],
+                    }
+                )
+            match = next(
+                (position for position, token in enumerate(tokens) if label_key in _token_key(token["text"])),
+                None,
+            )
+            chosen = None
+            if match is not None:
+                chosen = next(
+                    (
+                        token
+                        for token in tokens[match + 1:]
+                        if _token_key(token["text"]) and not token["text"].endswith(":")
+                    ),
+                    None,
+                )
+            if chosen is None:
+                chosen = next(
+                    (
+                        token
+                        for token in tokens
+                        if re.search(r"\d", token["text"]) and len(_token_key(token["text"])) >= 4
+                    ),
+                    None,
+                )
+            if chosen is None:
+                continue
+            candidates.append(
+                {
+                    "text": chosen["text"],
+                    "confidence": chosen["confidence"],
+                    "bbox": [
+                        int(round(x0 + chosen["bbox"][0] / scale)),
+                        int(round(y0 + chosen["bbox"][1] / scale)),
+                        int(round(chosen["bbox"][2] / scale)),
+                        int(round(chosen["bbox"][3] / scale)),
+                    ],
+                    "line": None,
+                    "variant": variant_name,
+                }
+            )
+    return candidates
 
 
-def _recover_label_values(image, words: list[dict]) -> list[dict]:
-    """Re-OCR lines whose label has no value and merge only newly seen tokens."""
+def _recover_label_values(image, words: list[dict], grayscale_factory=None) -> list[dict]:
+    """Re-OCR lines whose label has no value and merge only consensus tokens."""
     insertions: dict[int, list[dict]] = {}
     known = {_token_key(word["text"]) for word in words}
+    grayscale = None
     for line in _line_groups(words):
         if not _label_needs_value(line):
             continue
+        if grayscale_factory is not None and grayscale is None:
+            grayscale = grayscale_factory()
         left = min(word["bbox"][0] for _, word in line)
         top = min(word["bbox"][1] for _, word in line)
         bottom = max(word["bbox"][1] + word["bbox"][3] for _, word in line)
@@ -153,34 +223,25 @@ def _recover_label_values(image, words: list[dict]) -> list[dict]:
             image.width,
             min(image.height, bottom + 8),
         )
-        secondary = _secondary_words(image, crop_box)
-        if not secondary:
-            continue
         for label_index, label in line:
             if not label["text"].endswith(":"):
                 continue
-            label_key = _token_key(label["text"])
-            match = next(
-                (position for position, word in enumerate(secondary) if _token_key(word["text"]) == label_key),
-                None,
-            )
-            if match is None:
+            candidates = _value_candidates(image, grayscale, crop_box, _token_key(label["text"]))
+            groups: dict[str, list[dict]] = {}
+            for candidate in candidates:
+                groups.setdefault(_token_key(candidate["text"]), []).append(candidate)
+            if not groups:
                 continue
+            best = max(groups.values(), key=lambda group: (len(group), max(c["confidence"] for c in group)))
+            if len({candidate["variant"] for candidate in best}) < 2:
+                continue
+            chosen = max(best, key=lambda candidate: candidate["confidence"])
+            key = _token_key(chosen["text"])
             future = {_token_key(word["text"]) for word in words[label_index + 1:]}
-            gap = []
-            for word in secondary[match + 1:]:
-                key = _token_key(word["text"])
-                if not key:
-                    continue
-                if key in future or word["text"].endswith(":") or len(gap) >= 6:
-                    break
-                gap.append(word)
-            for word in gap:
-                key = _token_key(word["text"])
-                if not key or key in known:
-                    continue
-                known.add(key)
-                insertions.setdefault(label_index, []).append(word)
+            if key in future or key in known:
+                continue
+            known.add(key)
+            insertions.setdefault(label_index, []).append(chosen)
     if not insertions:
         return words
     merged = list(words)
@@ -233,7 +294,11 @@ def ocr_image(image_bytes: bytes, scale: float = 2.0) -> dict:
                     "line": (data["block_num"][i], data["par_num"][i], data["line_num"][i]),
                 }
             )
-        recovered = _recover_label_values(image, raw_words)
+        recovered = _recover_label_values(
+            image,
+            raw_words,
+            grayscale_factory=lambda: _page_grayscale(image_bytes, scale),
+        )
         words = []
         confidences = []
         for word in recovered:

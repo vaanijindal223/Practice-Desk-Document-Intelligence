@@ -15,6 +15,16 @@ def _word(text: str, left: int, confidence: float = 90.0, line=(1, 1, 1)) -> dic
     }
 
 
+def _candidate(text: str, variant: str, confidence: float) -> dict:
+    return {
+        "text": text,
+        "confidence": confidence,
+        "bbox": [130, 10, 60, 12],
+        "line": None,
+        "variant": variant,
+    }
+
+
 def test_recover_label_values_inserts_only_the_missing_value(monkeypatch):
     words = [
         _word("Registry", 10),
@@ -22,18 +32,16 @@ def test_recover_label_values_inserts_only_the_missing_value(monkeypatch):
         _word("Training", 150),
         _word("number:", 220),
     ]
-    secondary = [
-        _word("Registry", 0, line=None),
-        _word("sample:", 80, line=None),
-        _word("ABC123", 130, confidence=42.0, line=None),
-        _word("Training", 200, line=None),
+    candidates = [
+        _candidate("ABC123", "binary", 42.0),
+        _candidate("ABC123", "otsu", 60.0),
     ]
-    monkeypatch.setattr(ocr, "_secondary_words", lambda image, box: secondary)
+    monkeypatch.setattr(ocr, "_value_candidates", lambda image, grayscale, box, label_key: candidates)
 
     merged = ocr._recover_label_values(SimpleNamespace(width=1000, height=100), words)
 
     assert [word["text"] for word in merged] == ["Registry", "sample:", "ABC123", "Training", "number:"]
-    assert merged[2]["confidence"] == 42.0
+    assert merged[2]["confidence"] == 60.0
 
 
 def test_recover_label_values_skips_tokens_already_present(monkeypatch):
@@ -43,13 +51,26 @@ def test_recover_label_values_skips_tokens_already_present(monkeypatch):
         _word("ABC123", 150),
         _word("Training", 220),
     ]
-    secondary = [
-        _word("sample:", 80, line=None),
-        _word("ABC123", 130, line=None),
-        _word("Training", 200, line=None),
+    candidates = [
+        _candidate("ABC123", "binary", 42.0),
+        _candidate("ABC123", "otsu", 60.0),
     ]
-    monkeypatch.setattr(ocr, "_secondary_words", lambda image, box: secondary)
+    monkeypatch.setattr(ocr, "_value_candidates", lambda image, grayscale, box, label_key: candidates)
 
     merged = ocr._recover_label_values(SimpleNamespace(width=1000, height=100), words)
 
     assert [word["text"] for word in merged] == ["Registry", "sample:", "ABC123", "Training"]
+
+
+def test_recover_label_values_requires_consensus(monkeypatch):
+    words = [
+        _word("Registry", 10),
+        _word("sample:", 90),
+        _word("Training", 150),
+    ]
+    candidates = [_candidate("ABC123", "binary", 42.0)]
+    monkeypatch.setattr(ocr, "_value_candidates", lambda image, grayscale, box, label_key: candidates)
+
+    merged = ocr._recover_label_values(SimpleNamespace(width=1000, height=100), words)
+
+    assert [word["text"] for word in merged] == ["Registry", "sample:", "Training"]

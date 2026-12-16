@@ -100,6 +100,9 @@ def auth_sidebar() -> PracticeDeskApi | None:
         st.caption(f"Signed in as {me['full_name']}")
         roles = ", ".join(f["firm_name"] for f in me["firms"])
         st.caption(f"Firm: {roles}")
+        role_names = ", ".join(sorted({f["role"] for f in me["firms"]})) or "none"
+        st.caption(f"Role: {role_names}")
+        st.session_state.me = me
         if st.button("Logout", use_container_width=True):
             st.session_state.clear()
             st.rerun()
@@ -136,6 +139,53 @@ def workspace_selector(api: PracticeDeskApi) -> dict | None:
             clear_chat_context()
         st.caption(f"Index version: {workspace['index_version']}")
         return workspace
+
+
+def can_manage_firm(me: dict) -> bool:
+    return any(f.get("role") in {"owner", "admin"} for f in me.get("firms", []))
+
+
+def create_workspace_and_open(api: PracticeDeskApi, firm_id: int, name: str) -> None:
+    created = api.create_workspace(firm_id, name)
+    st.session_state.active_workspace_id = created["id"]
+    st.session_state.pop("workspace_select", None)
+    clear_chat_context()
+    st.success(f"Workspace '{created['name']}' created. Opening it now…")
+    st.rerun()
+
+
+def page_onboarding(api: PracticeDeskApi, me: dict) -> None:
+    st.header("Welcome to Practice Desk")
+    if not me.get("firms"):
+        st.info(
+            "Your account is not attached to an accounting firm yet. "
+            "Ask your firm administrator to add you to their firm and workspace."
+        )
+        return
+    if not can_manage_firm(me):
+        st.info(
+            "Your firm is ready, but no client workspace has been assigned to you yet. "
+            "Please contact your firm administrator to get access."
+        )
+        return
+    st.write(
+        "Your accounting firm is ready. Create your first client workspace to start "
+        "uploading documents and asking questions."
+    )
+    manageable = {f["firm_name"]: f["firm_id"] for f in me["firms"] if f.get("role") in {"owner", "admin"}}
+    with st.form("onboarding_workspace"):
+        firm_name = st.selectbox("Firm", list(manageable)) if len(manageable) > 1 else next(iter(manageable))
+        client_name = st.text_input("Client or company name", placeholder="e.g. Juniper Transit")
+        workspace_name = st.text_input("Workspace name (optional)", placeholder="Defaults to the client name")
+        if st.form_submit_button("Create Workspace", type="primary"):
+            name = (workspace_name or client_name).strip()
+            if not name:
+                st.warning("Enter a client or workspace name first.")
+            else:
+                try:
+                    create_workspace_and_open(api, manageable[firm_name], name)
+                except Exception as exc:
+                    show_error(exc)
 
 
 def page_dashboard(api: PracticeDeskApi, workspace: dict) -> None:
@@ -357,7 +407,7 @@ def page_chat(api: PracticeDeskApi, workspace: dict) -> None:
         show_error(exc)
 
 
-def page_workspace_management(api: PracticeDeskApi, workspace: dict) -> None:
+def page_workspace_management(api: PracticeDeskApi, workspace: dict | None = None) -> None:
     st.header("Workspace Management")
     try:
         firms = api.firms()
@@ -365,33 +415,82 @@ def page_workspace_management(api: PracticeDeskApi, workspace: dict) -> None:
         show_error(exc)
         return
     if not firms:
-        st.info("No firms available.")
+        st.info("No firms available. Register a firm first.")
         return
-    firm_id = st.selectbox("Firm", {f["name"]: f["id"] for f in firms}, key="manage_firm")
-    if firm_id != workspace["firm_id"]:
-        st.info("Switch the active workspace to manage a different firm.")
+    firm_labels = {f["name"]: f["id"] for f in firms}
+    default = 0
+    if workspace:
+        default = next((i for i, n in enumerate(firm_labels) if firm_labels[n] == workspace["firm_id"]), 0)
+    firm_name = st.selectbox("Firm", list(firm_labels), index=default, key="manage_firm")
+    firm_id = firm_labels[firm_name]
+
     with st.form("create_workspace"):
-        name = st.text_input("New client workspace name")
+        name = st.text_input("New client workspace name", placeholder="e.g. Juniper Transit")
         if st.form_submit_button("Create workspace"):
-            try:
-                api.create_workspace(firm_id, name)
-                st.success("Workspace created.")
-                st.rerun()
-            except Exception as exc:
-                show_error(exc)
+            if not name.strip():
+                st.warning("Enter a workspace name.")
+            else:
+                try:
+                    create_workspace_and_open(api, firm_id, name.strip())
+                except Exception as exc:
+                    show_error(exc)
+
+    try:
+        firm_workspaces = [w for w in api.workspaces() if w["firm_id"] == firm_id]
+    except Exception as exc:
+        show_error(exc)
+        return
+    if not firm_workspaces:
+        st.info("This firm has no client workspaces yet. Create the first one above.")
+        return
+
+    st.subheader("Workspaces in this firm")
+    st.dataframe(
+        [{"Name": w["name"], "ID": w["id"], "Index version": w["index_version"]} for w in firm_workspaces],
+        use_container_width=True,
+        hide_index=True,
+    )
+    chosen = st.selectbox(
+        "Workspace to manage",
+        {f"{w['name']} (#{w['id']})": w for w in firm_workspaces},
+        key="manage_ws",
+    )
+    target = {f"{w['name']} (#{w['id']})": w for w in firm_workspaces}[chosen]
+    if st.button("Open this workspace"):
+        st.session_state.active_workspace_id = target["id"]
+        st.session_state.pop("workspace_select", None)
+        clear_chat_context()
+        st.rerun()
+
+    st.subheader("Members")
+    try:
+        members = api.workspace_users(target["id"])
+    except Exception as exc:
+        show_error(exc)
+        members = []
+    if members:
+        st.dataframe(
+            [{"Name": m["full_name"], "Email": m["email"], "Firm role": m["firm_role"],
+              "Workspace role": m["role_in_workspace"]} for m in members],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("No users are assigned to this workspace yet.")
     with st.form("add_member"):
-        st.caption("The user must register first. Assign them to this workspace and firm.")
+        st.caption("The user must already have an account. Assign them to this workspace and firm.")
         email = st.text_input("Registered user email")
         role = st.selectbox("Role", ["accountant", "client", "admin"])
         if st.form_submit_button("Add / update member"):
             try:
-                api.add_member(firm_id, email, role, workspace["id"])
+                api.add_member(firm_id, email.strip(), role, target["id"])
                 st.success("Membership updated.")
+                st.rerun()
             except Exception as exc:
                 show_error(exc)
 
 
-def page_demo_guide(workspace: dict) -> None:
+def page_demo_guide(workspace: dict | None) -> None:
     st.header("Demo Guide")
     st.markdown(
         """
@@ -405,7 +504,8 @@ def page_demo_guide(workspace: dict) -> None:
         """
     )
     st.subheader("Suggested questions for this workspace")
-    for question in SUGGESTED_QUESTIONS.get(workspace["name"], ["Ask about any uploaded document."]):
+    suggestions = SUGGESTED_QUESTIONS.get(workspace["name"], []) if workspace else []
+    for question in suggestions or ["Ask about any uploaded document."]:
         st.write(f"- {question}")
 
 
@@ -414,10 +514,25 @@ def main() -> None:
     if api is None:
         st.info("Sign in or create an account to continue.")
         st.stop()
+    me = st.session_state.get("me", {})
     workspace = workspace_selector(api)
+
     if workspace is None:
-        st.stop()
-    page = st.sidebar.radio("Navigation", PAGES)
+        page = st.sidebar.radio(
+            "Navigation", ["Get Started", "Workspace Management", "Demo Guide"], key="nav_no_workspace"
+        )
+        with st.sidebar:
+            st.divider()
+            st.caption("Backend: " + os.getenv("BACKEND_URL", "configured in secrets"))
+        if page == "Get Started":
+            page_onboarding(api, me)
+        elif page == "Workspace Management":
+            page_workspace_management(api, None)
+        else:
+            page_demo_guide(None)
+        return
+
+    page = st.sidebar.radio("Navigation", PAGES, key="nav")
     with st.sidebar:
         st.divider()
         st.caption("Backend: " + os.getenv("BACKEND_URL", "configured in secrets"))

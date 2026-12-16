@@ -73,9 +73,9 @@ def workspace_users(workspace_id: int, user: dict = Depends(auth.current_user)):
             SELECT u.id, u.email, u.full_name, fm.role AS firm_role, wa.role_in_workspace
             FROM workspace_assignments wa
             JOIN users u ON u.id=wa.user_id
-            JOIN firm_memberships fm ON fm.user_id=u.id AND fm.firm_id=wa.workspace_id
             JOIN workspaces w ON w.id=wa.workspace_id
-            WHERE wa.workspace_id=? AND fm.firm_id=w.firm_id
+            JOIN firm_memberships fm ON fm.user_id=u.id AND fm.firm_id=w.firm_id
+            WHERE wa.workspace_id=? AND fm.is_active=1
             ORDER BY u.id
             """,
             (workspace_id,),

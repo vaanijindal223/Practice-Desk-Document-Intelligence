@@ -65,6 +65,9 @@ class PracticeDeskApi:
     def workspaces(self):
         return self._result(self._request("GET", "/api/workspaces"))
 
+    def workspace_users(self, workspace_id: int):
+        return self._result(self._request("GET", f"/api/workspaces/{workspace_id}/users"))
+
     def create_workspace(self, firm_id: int, name: str):
         return self._result(
             self._request("POST", "/api/workspaces", params={"firm_id": firm_id}, json={"name": name})

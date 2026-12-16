@@ -270,3 +270,39 @@ def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_first_workspace_creation_for_new_firm(client):
+    """Regression: a firm owner with zero workspaces can create the first one."""
+    headers = register(client, "firstws@example.com", "First Workspace Firm")
+    firm = client.get("/api/firms", headers=headers).json()[0]["id"]
+    assert client.get("/api/workspaces", headers=headers).json() == []
+    created = client.post(
+        "/api/workspaces", headers=headers, params={"firm_id": firm}, json={"name": "First Client"}
+    )
+    assert created.status_code == 200, created.text
+    workspace_id = created.json()["id"]
+    listed = client.get("/api/workspaces", headers=headers).json()
+    assert [w["id"] for w in listed] == [workspace_id]
+
+
+def test_workspace_members_listing(client):
+    """Regression: assigned members are listed even when workspace_id != firm_id."""
+    owner = register(client, "members-owner@example.com", "Members Firm")
+    firm = client.get("/api/firms", headers=owner).json()[0]["id"]
+    ws = client.post(
+        "/api/workspaces", headers=owner, params={"firm_id": firm}, json={"name": "Members WS"}
+    ).json()["id"]
+    client.post(
+        "/api/auth/register",
+        json={"email": "members-acc@example.com", "full_name": "Member Accountant", "password": "StrongPass123!"},
+    )
+    added = client.post(
+        f"/api/firms/{firm}/members",
+        headers=owner,
+        json={"email": "members-acc@example.com", "role": "accountant", "workspace_id": ws},
+    )
+    assert added.status_code == 200, added.text
+    users = client.get(f"/api/workspaces/{ws}/users", headers=owner).json()
+    assert [u["email"] for u in users] == ["members-acc@example.com"]
+    assert users[0]["role_in_workspace"] == "accountant"

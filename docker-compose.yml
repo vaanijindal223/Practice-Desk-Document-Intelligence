@@ -1,0 +1,27 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      PORT: 8000
+      PRACTICE_DATA_DIR: /data
+      PRACTICE_DB_PATH: /data/practice_desk.db
+      PRACTICE_UPLOAD_DIR: /data/uploads
+      PRACTICE_JWT_SECRET: local-compose-secret-change-me
+      PRACTICE_DEMO_MODE: "true"
+    volumes:
+      - ./data:/data
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
+    ports:
+      - "8501:8501"

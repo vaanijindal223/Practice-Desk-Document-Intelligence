@@ -83,46 +83,75 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
             wanted.append("gstin")
         return sum(1 for name in wanted if name in fields[candidate])
 
+    wanted = []
+    if wants_supplier:
+        wanted.append("vendor")
+    if wants_manufacturer:
+        wanted.append("manufacturer")
+    if wants_gstin:
+        wanted.append("gstin")
+
+    def _passages(candidate: str) -> list[str]:
+        return [item["passage"].lower() for item in items if item["document_id"] == candidate]
+
+    def _subject_hits(candidate: str) -> int:
+        # Subject occurrences across distinct passages/pages, not only distinct terms.
+        return sum(
+            passage.count(term) for passage in _passages(candidate) for term in content_terms
+        )
+
+    def _corroborated(candidate: str) -> int:
+        # A requested field counts only when its value appears in a passage that
+        # also discusses the question subject.
+        score = 0
+        for name in wanted:
+            value = fields[candidate].get(name, (None, None))[0]
+            if not value:
+                continue
+            needle = value.strip().lower()[:40]
+            if any(
+                needle in passage and (not content_terms or any(t in passage for t in content_terms))
+                for passage in _passages(candidate)
+            ):
+                score += 1
+        return score
+
+    def _best_rank(candidate: str) -> int:
+        ranks = [item["rank"] for item in items if item["document_id"] == candidate]
+        return min(ranks) if ranks else 10**6
+
     relevant = [d for d in fields if not content_terms or _subject_hits(d) > 0]
     if not relevant:
         return None
-    doc_id = max(relevant, key=lambda d: (_requested(d), _subject_hits(d), len(fields[d])))
-    values = fields[doc_id]
-    # The subject of the question (e.g. "steel") must appear in this document's
-    # retrieved evidence; otherwise the document is unrelated even if it has the field.
-    content_terms = {
-        term for term in tokens
-        if term not in _GENERIC_QUESTION_WORDS
-        and not any(term in variants for variants in _TERM_GROUPS.values())
-    }
-    doc_text = " ".join(item["passage"].lower() for item in items if item["document_id"] == doc_id)
-    if content_terms and not any(term in doc_text for term in content_terms):
-        return None
-    label = names.get(doc_id, "document")
+    ordered = sorted(
+        relevant,
+        key=lambda d: (-_corroborated(d), -_subject_hits(d), _best_rank(d), -len(fields[d])),
+    )
+    for doc_id in ordered:
+        values = fields[doc_id]
+        label = names.get(doc_id, "document")
 
-    def cite(name: str) -> str:
-        value, page = values[name]
-        return f"{value} - {label} p.{page}"
+        def cite(name: str) -> str:
+            value, page = values[name]
+            return f"{value} - {label} p.{page}"
 
-    wants_supplier = bool(tokens & _TERM_GROUPS["supplier"])
-    wants_manufacturer = bool(tokens & _TERM_GROUPS["manufacturer"])
-    wants_gstin = "gstin" in tokens or ("gst" in tokens and bool(tokens & {"number", "registration", "registrant"}))
-    lines = []
-    if wants_supplier and "vendor" in values:
-        lines.append(f"Supplier (seller/distributor): {cite('vendor')}")
-    if wants_manufacturer and "manufacturer" in values:
-        lines.append(f"Manufacturer: {cite('manufacturer')}")
-    if wants_gstin and "gstin" in values:
-        lines.append(f"GSTIN on this document: {cite('gstin')}")
-    if wants_supplier and wants_manufacturer and "same" in tokens and "vendor" in values and "manufacturer" in values:
-        same = values["vendor"][0].strip().lower() == values["manufacturer"][0].strip().lower()
-        lines.insert(
-            0,
-            "Yes, the supplier and manufacturer are the same company."
-            if same
-            else f"No - the supplier is {values['vendor'][0]} while the manufacturer is {values['manufacturer'][0]}.",
-        )
-    return "\n".join(lines) if lines else None
+        lines = []
+        if wants_supplier and wants_manufacturer and "same" in tokens and "vendor" in values and "manufacturer" in values:
+            same = values["vendor"][0].strip().lower() == values["manufacturer"][0].strip().lower()
+            lines.append(
+                "Yes, the supplier and manufacturer are the same company."
+                if same
+                else f"No - the supplier is {values['vendor'][0]} while the manufacturer is {values['manufacturer'][0]}."
+            )
+        if wants_supplier and "vendor" in values:
+            lines.append(f"Supplier (seller/distributor): {cite('vendor')}")
+        if wants_manufacturer and "manufacturer" in values:
+            lines.append(f"Manufacturer: {cite('manufacturer')}")
+        if wants_gstin and "gstin" in values:
+            lines.append(f"GSTIN on this document: {cite('gstin')}")
+        if lines:
+            return "\n".join(lines)
+    return None
 
 
 def _answer_from_evidence(question: str, items: list[dict[str, Any]]) -> str:

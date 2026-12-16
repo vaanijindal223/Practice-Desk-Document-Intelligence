@@ -318,6 +318,8 @@ def test_natural_language_supplier_question(client):
     doc = upload(client, headers, ws, FIXTURES / "02_Meridian_Venue_Works" / "01_steel_distributor_invoice.pdf")
     result = wait_ready(client, headers, doc["id"])
     assert result["status"] == "ready", result
+    credit = upload(client, headers, ws, FIXTURES / "02_Meridian_Venue_Works" / "02_credit_note_with_original_reference.pdf")
+    assert wait_ready(client, headers, credit["id"])["status"] == "ready"
     assert result["stage"] == "completed", result
     answer = client.post(
         f"/api/workspaces/{ws}/chat", headers=headers, json={"question": "Who supplied our steel?"}

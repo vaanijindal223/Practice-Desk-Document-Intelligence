@@ -6,15 +6,16 @@ done until it is verified.
 
 ## Deliverable 1 – Live demo link
 
-- Public Streamlit URL: **PENDING** (Streamlit Community Cloud login required)
+- Public Streamlit URL: **https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app/**
+- Verified: the deployed app loads, and registration/login reaches the Railway backend
+  (signed-in session observed in the live app).
 - Local demo: `http://127.0.0.1:8501` (backend `http://127.0.0.1:8000`)
 
 ## Deliverable 2 – Public GitHub repository
 
-- Repository: **PENDING** (to be published as `Practice-Desk-Document-Intelligence`
-  after user approval)
-- Commit SHA: **PENDING** (local commits exist once Git is initialized)
-- Release tag: **PENDING** (`v1.0.0` planned after final verification)
+- Repository: **https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence**
+- Commit SHA: recorded in the final release commit (`git rev-parse v1.0.0`)
+- Release tag: **v1.0.0** (re-tagged on the final verified commit)
 
 ## Deliverable 3 – HLD
 
@@ -44,15 +45,19 @@ done until it is verified.
 
 ## Railway backend URL
 
-- **PENDING** – requires Railway account access and a persistent volume at `/data`.
+- **https://practice-desk-document-intelligence-production.up.railway.app**
+- `/health` returns `{"status":"ok","database":"/data/practice_desk.db","ocr_available":true,"demo_mode":true}`
+- Persistent volume mounted at `/data`; single replica.
 
 ## Deployment verification status
 
-- Backend deployed: NO (pending)
-- Frontend deployed: NO (pending)
-- Live end-to-end verification: NOT PERFORMED (no deployment yet)
-- Local verification: backend `/health` OK with OCR available; frontend health 200;
-  fixtures indexed; screenshots captured for login/dashboard/documents.
+- Backend deployed: YES (Railway, healthy)
+- Frontend deployed: YES (Streamlit Community Cloud)
+- Live frontend to backend connectivity: VERIFIED (registration/login from the live UI)
+- Full live end-to-end verification (upload, OCR, chat, isolation on the deployed
+  instance): IN PROGRESS – repeat the local checks in `docs/DEMO_GUIDE.md` against the
+  live URL
+- Local verification: complete (14 automated checks passed; backend `/health` OK)
 
 ## Local execution commands
 
@@ -80,8 +85,10 @@ $env:PRACTICE_DEMO_PASSWORD = "<private>"
 
 - Conservative handwriting recognition (flags for review; optional Gemini for vision).
 - Single backend replica (SQLite); production path is PostgreSQL/object storage.
-- Docker images provided but not executed locally (no Docker CLI).
-- Public deployments and deployed screenshots not available yet.
+- Railway trial resources (single replica, 1 GB RAM) - the account has 19 days / $5
+  of trial credit left.
+- The deployed database starts empty: create a workspace and upload documents before
+  a reviewer demo.
 - Automated UI screenshots only partially captured (stale frames in the background
   browser tab); manual steps documented in `docs/DEMO_GUIDE.md`.
 
@@ -94,8 +101,9 @@ company's submission channel), never in this repository.
 
 ## Remaining manual actions
 
-1. Review and approve publishing the repository publicly.
-2. Log in to GitHub, Railway and Streamlit Community Cloud when prompted.
-3. Confirm whether any Railway plan/volume purchase is required.
-4. After deployment, update this checklist with the actual URLs, commit SHA and tag.
+1. In the live app, create a workspace and upload documents (the deployed DB is empty).
+2. Re-tag `v1.0.0` on the final commit and record the SHA in this checklist.
+3. Decide about the Railway plan before the trial ends (19 days / $5 credit).
+4. Submit the deliverables through the company's submission form yourself (not done
+   automatically).
 

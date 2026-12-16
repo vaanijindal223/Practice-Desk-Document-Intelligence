@@ -5,9 +5,9 @@ invoices, registers, agreements and scans; Practice Desk extracts structured dat
 page-level evidence, indexes everything for search, and answers questions with
 citations back to the exact page and passage.
 
-> **Live demo:** not yet deployed. Deployment to Railway (backend) and Streamlit
-> Community Cloud (frontend) is pending account access/approval; see
-> [`SUBMISSION_CHECKLIST.md`](SUBMISSION_CHECKLIST.md).
+> **Live demo:** https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app/
+> **Backend API:** https://practice-desk-document-intelligence-production.up.railway.app
+> **Repository:** https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence
 
 ## Problem statement
 
@@ -213,10 +213,13 @@ Actual result: **14 passed, 6 warnings in 28.24s**. Details in
 
 ## Deployment
 
-Instructions and pending steps are in [`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md)
-and [`SUBMISSION_CHECKLIST.md`](SUBMISSION_CHECKLIST.md). The backend is containerized
-([`backend/Dockerfile`](backend/Dockerfile)) with Tesseract installed, and the worker
-runs inside the same service as the API.
+Live: backend on Railway (`https://practice-desk-document-intelligence-production.up.railway.app`,
+Docker build from the root `Dockerfile`, volume at `/data`) and frontend on Streamlit
+Community Cloud (`https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app`,
+`BACKEND_URL` in app secrets). Exact steps and the verification checklist are in
+[`docs/DEPLOYMENT_GUIDE.md`](docs/DEPLOYMENT_GUIDE.md) and
+[`SUBMISSION_CHECKLIST.md`](SUBMISSION_CHECKLIST.md). The worker runs inside the same
+service as the API.
 
 ## Design documentation
 
@@ -231,12 +234,13 @@ runs inside the same service as the API.
 
 ## Known limitations
 
+- Single backend replica because of SQLite; production scale-out requires PostgreSQL.
+- Docker images are provided; the Railway deployment builds from the root `Dockerfile`.
 - Handwriting recognition is conservative: uncertain handwritten regions are flagged
   for review instead of being invented. Optional Gemini vision is available when a key
   is configured.
-- Single backend replica because of SQLite; production scale-out requires PostgreSQL.
-- Docker images are provided but were not run locally (no Docker CLI).
-- Deployment URLs are pending; no public URL is claimed yet.
+- Deployed on a Railway trial (single replica, 1 GB RAM); the demo frontend is on
+  Streamlit Community Cloud.
 - Automated screenshots captured only part of the UI (browser returned stale frames);
   manual steps are documented.
 

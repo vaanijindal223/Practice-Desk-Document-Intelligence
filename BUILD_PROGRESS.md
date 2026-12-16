@@ -16,11 +16,11 @@ Last updated: documentation phase complete; deployment pending.
 | 8 – Fixtures + automated tests | DONE (14 passed, 6 warnings, 28.24s) |
 | 9 – Fixes + evaluation evidence | DONE (screenshots partial) |
 | 10 – HLD, LLD, README, implementation notes, guides | DONE |
-| 11 – Publish GitHub repository | BLOCKED: needs user approval + GitHub auth |
-| 12 – Deploy backend on Railway | BLOCKED: needs Railway login + volume/plan approval |
-| 13 – Deploy frontend on Streamlit Cloud | BLOCKED: needs Streamlit login |
-| 14 – Verify live application | PENDING (after 12–13) |
-| 15 – Demo/interview guides + submission checklist | DONE (URLs pending) |
+| 11 – Publish GitHub repository | DONE: https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence |
+| 12 – Deploy backend on Railway | DONE: https://practice-desk-document-intelligence-production.up.railway.app (volume /data) |
+| 13 – Deploy frontend on Streamlit Cloud | DONE: https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app |
+| 14 – Verify live application | IN PROGRESS: frontend↔backend login verified; upload/chat/isolation checks pending |
+| 15 – Demo/interview guides + submission checklist | DONE (URLs filled; live verification pending) |
 
 ## Working locally
 

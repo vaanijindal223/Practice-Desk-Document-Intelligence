@@ -209,6 +209,10 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
                 gstin_lines.append(
                     f"GSTIN for the {role} ({entity}): {value} - {names.get(doc_id, 'document')} p.{page}"
                 )
+            else:
+                gstin_lines.append(
+                    f"No GSTIN for the {role} ({entity}) was found in the indexed documents."
+                )
         if gstin_lines:
             return "\n".join(gstin_lines)
 

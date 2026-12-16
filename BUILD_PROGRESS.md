@@ -48,3 +48,5 @@ Last updated: documentation phase complete; deployment pending.
 3. User logs in to Streamlit Community Cloud → deploy `frontend/app.py` with
    `BACKEND_URL` secret.
 4. Verify the live app and update `SUBMISSION_CHECKLIST.md` with real URLs and SHA.
+
+Railway redeploy trigger: root Dockerfile build checked at 2026-12-17 00:28.

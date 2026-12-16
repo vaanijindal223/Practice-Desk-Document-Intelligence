@@ -4,6 +4,11 @@ Demo accounts and the password are provided privately in `.demo_credentials.loca
 (never in the repository). Account emails used below are examples from the seed
 script; check that file for the actual temporary credentials.
 
+**Use the right account for each firm:** Juniper Transit and Meridian Venue Works are
+seen by `admin@juniper.demo`; **Cedar Fulfilment must be accessed with the separate
+Cedar firm account (`admin@cedar.demo`)** - the Juniper administrator cannot see
+Cedar's workspace.
+
 ## Preparation
 
 1. Backend running: `uvicorn backend.main:app --port 8000`

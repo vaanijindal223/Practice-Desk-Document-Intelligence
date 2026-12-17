@@ -83,8 +83,9 @@ def _label_present_but_unreadable(page: dict[str, Any], field_name: str) -> dict
                         f"but its value could not be reliably extracted; manual verification required."
                     ),
                 }
-            # Tail exists but is only another label-like token (e.g. "Training registry number: ...")
-            if re.match(r"^(?:[A-Z][A-Za-z /-]{2,40}:)(?:\s|$)", tail) and not re.search(r"\d{2,}", tail):
+            # Tail starts with another label (e.g. "Training registry number: DEMO-REG-0105"),
+            # so this label's value was not extracted even though the other field has one.
+            if re.match(r"^(?:[A-Z][A-Za-z /-]{2,40}:)(?:\s|$)", tail):
                 return {
                     "page_number": page["page_number"],
                     "warning_type": "extraction_uncertain",

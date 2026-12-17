@@ -483,7 +483,8 @@ def test_unreadable_identifier_label_reports_uncertainty(client):
     page.insert_text((50, 60), "REGISTRATION PROFILE")
     page.insert_text((50, 100), "Legal name: Example Steel Works")
     page.insert_text((50, 130), "GSTIN sample:")
-    page.insert_text((50, 160), "Training registry number: EX-123")
+    # The following labelled field has its own value; it must not be mistaken for the GSTIN.
+    page.insert_text((50, 160), "Training registry number: EX-12345")
     pdf.save(path)
     pdf.close()
     doc = upload(client, headers, ws, path)
@@ -503,4 +504,4 @@ def test_unreadable_identifier_label_reports_uncertainty(client):
     ).json()
     assert "could not be reliably extracted" in answer["answer"]
     assert "_synthetic_unreadable_identifier.pdf p.1" in answer["answer"]
-    assert "EX-123" not in answer["answer"]
+    assert "EX-12345" not in answer["answer"]

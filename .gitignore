@@ -16,6 +16,7 @@ fixtures/*.pdf
 fixtures/*.png
 fixtures/*.jpg
 tests/_synthetic_unfamiliar_invoice.pdf
+tests/_synthetic_unreadable_identifier.pdf
 pytest_output.txt
 pytest_one.txt
 assignment_text.txt

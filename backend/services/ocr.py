@@ -109,25 +109,10 @@ def _value_candidates(
     if grayscale is not None:
         gray = grayscale[y0:y1, x0:x1]
         if gray.size:
-            variants.extend(
-                [
-                    ("grayscale", gray),
-                    ("otsu", cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]),
-                    ("threshold", cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)[1]),
-                    (
-                        "clahe",
-                        cv2.threshold(
-                            cv2.createCLAHE(2.0, (8, 8)).apply(gray),
-                            0,
-                            255,
-                            cv2.THRESH_BINARY + cv2.THRESH_OTSU,
-                        )[1],
-                    ),
-                ]
-            )
+            variants.append(("grayscale", gray))
     candidates = []
     for variant_name, variant in variants:
-        for scale in (2, 3):
+        for scale in (3,):
             enlarged = cv2.resize(variant, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
             try:
                 data = pytesseract.image_to_data(

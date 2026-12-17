@@ -30,18 +30,32 @@ def enqueue_job(document_id: str, workspace_id: int, simulate_transient_failure:
     return job_id
 
 
-def recover_interrupted_jobs() -> int:
-    """Return processing jobs to the queue after a worker restart or expired lease."""
+def recover_interrupted_jobs(*, force: bool = False) -> int:
+    """Return interrupted processing jobs to the queue.
+
+    force=True is used only at worker startup when no worker thread is running.
+    Otherwise only jobs with an expired/missing lease are recovered.
+    """
     recovered = 0
+    now = _now()
     with database.transaction() as conn:
-        rows = conn.execute("SELECT id FROM jobs WHERE state='processing'").fetchall()
+        if force:
+            rows = conn.execute("SELECT id FROM jobs WHERE state='processing'").fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT id FROM jobs
+                   WHERE state='processing' AND (lease_until IS NULL OR lease_until < ?)""",
+                (now,),
+            ).fetchall()
         for row in rows:
             conn.execute(
-                """UPDATE jobs SET state='queued', stage=NULL, lease_until=NULL, updated_at=? WHERE id=?""",
-                (_now(), row["id"]),
+                """UPDATE jobs SET state='queued', stage=NULL, lease_until=NULL, updated_at=?
+                   WHERE id=? AND state='processing'""",
+                (now, row["id"]),
             )
             conn.execute(
-                "UPDATE documents SET status='queued', stage=NULL WHERE id=(SELECT document_id FROM jobs WHERE id=?)",
+                """UPDATE documents SET status='queued', stage=NULL
+                   WHERE id=(SELECT document_id FROM jobs WHERE id=?) AND status='processing'""",
                 (row["id"],),
             )
             recovered += 1
@@ -57,25 +71,32 @@ def claim_job(worker_id: str) -> dict | None:
     with database.transaction() as conn:
         # Recover expired leases from crashed workers before claiming.
         conn.execute(
-            """UPDATE jobs SET state='queued', lease_until=NULL
+            """UPDATE jobs SET state='queued', lease_until=NULL, updated_at=?
                WHERE state='processing' AND lease_until IS NOT NULL AND lease_until < ?""",
-            (now,),
+            (now, now),
         )
         row = conn.execute(
             "SELECT * FROM jobs WHERE state='queued' ORDER BY created_at, rowid LIMIT 1"
         ).fetchone()
         if row is None:
             return None
-        conn.execute(
+        claimed = conn.execute(
             """UPDATE jobs SET state='processing', attempts=attempts+1, lease_until=?,
                stage='extraction', updated_at=? WHERE id=? AND state='queued'""",
             (lease_until, now, row["id"]),
         )
+        if claimed.rowcount != 1:
+            return None
         conn.execute(
             "UPDATE documents SET status='processing', stage='extraction', error=NULL WHERE id=?",
             (row["document_id"],),
         )
-        return dict(row)
+        job = dict(row)
+        job["attempts"] = int(row["attempts"]) + 1
+        job["state"] = "processing"
+        job["stage"] = "extraction"
+        job["lease_until"] = lease_until
+        return job
 
 
 def _set_document(document_id: str, status: str, stage: str | None, error: str | None = None) -> None:
@@ -236,7 +257,7 @@ class Worker:
             return
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=2)
-        recover_interrupted_jobs()
+        recover_interrupted_jobs(force=True)
         self.stop_event.clear()
         self.thread = threading.Thread(target=self._run, name="practice-desk-worker", daemon=True)
         self.thread.start()

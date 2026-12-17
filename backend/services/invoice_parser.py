@@ -18,6 +18,20 @@ FIELD_PATTERNS: dict[str, str] = {
     "displayed_total": r"(?:Amount due|Total due|Grand total|Invoice total|Total amount)[ \t]*:?[ \t]*(?:[A-Z]{3}[ \t]*)?([0-9,]+\.\d{2})",
 }
 
+# Labels that indicate an identifier/structured field was present but unreadable.
+LABEL_CUES: dict[str, list[str]] = {
+    "vendor": [r"Legal name", r"Supplier", r"Vendor", r"Seller"],
+    "invoice_number": [r"Invoice no\.?", r"Document no\.?", r"Invoice number", r"Document number"],
+    "invoice_date": [r"Invoice date", r"Document date"],
+    "currency": [r"Currency"],
+    "gstin": [r"GSTIN(?: sample)?", r"GST registration(?: no\.?)?"],
+    "buyer": [r"Bill to", r"Buyer", r"Billed to"],
+    "manufacturer": [r"Manufacturer"],
+    "subtotal": [r"Subtotal"],
+    "taxes": [r"Total tax", r"GST total", r"Tax total"],
+    "displayed_total": [r"Amount due", r"Total due", r"Grand total", r"Invoice total", r"Total amount"],
+}
+
 LINE_RE = re.compile(
     r"(?P<sku>[A-Z]{2,5}[-\d]+)[ \t]+(?P<description>.+?)[ \t]+"
     r"(?P<hsn>\d{4})[ \t]+(?P<quantity>-?[\d,]+(?:\.\d+)?[ \t]+[A-Z]{2,4})[ \t]+"
@@ -47,6 +61,49 @@ def _first_match(text: str, pattern: str) -> tuple[str | None, str | None]:
             continue
         return value, match.group(0).strip()
     return None, None
+
+
+def _label_present_but_unreadable(page: dict[str, Any], field_name: str) -> dict[str, Any] | None:
+    """Detect a recognised label whose value could not be extracted."""
+    text = page.get("text", "")
+    if not text:
+        return None
+    cues = LABEL_CUES.get(field_name, [])
+    for cue in cues:
+        # Match the label when it appears as a label (usually followed by ':' or end-of-line/next label).
+        for match in re.finditer(rf"(?im)\b({cue})\b\s*:?(.*)", text):
+            tail = (match.group(2) or "").strip()
+            # If the tail is empty, or starts with another known label / obviously not a value, flag it.
+            if tail == "":
+                return {
+                    "page_number": page["page_number"],
+                    "warning_type": "extraction_uncertain",
+                    "message": (
+                        f"Identifier/field label '{match.group(1).strip()}' was recognized on page {page['page_number']} "
+                        f"but its value could not be reliably extracted; manual verification required."
+                    ),
+                }
+            # Tail exists but is only another label-like token (e.g. "Training registry number: ...")
+            if re.match(r"^(?:[A-Z][A-Za-z /-]{2,40}:)(?:\s|$)", tail) and not re.search(r"\d{2,}", tail):
+                return {
+                    "page_number": page["page_number"],
+                    "warning_type": "extraction_uncertain",
+                    "message": (
+                        f"Identifier/field label '{match.group(1).strip()}' was recognized on page {page['page_number']} "
+                        f"but its value could not be reliably extracted; manual verification required."
+                    ),
+                }
+            # For identifier-like fields, a tail with no meaningful alphanumeric value is suspicious.
+            if field_name in {"gstin", "invoice_number"} and not re.search(r"[A-Z0-9]{4,}", tail, re.I):
+                return {
+                    "page_number": page["page_number"],
+                    "warning_type": "extraction_uncertain",
+                    "message": (
+                        f"Identifier/field label '{match.group(1).strip()}' was recognized on page {page['page_number']} "
+                        f"but its value could not be reliably extracted; manual verification required."
+                    ),
+                }
+    return None
 
 
 def parse_invoice(document_id: str, pages: list[dict[str, Any]], flags: list[dict[str, Any]]) -> dict[str, Any]:
@@ -93,6 +150,19 @@ def parse_invoice(document_id: str, pages: list[dict[str, Any]], flags: list[dic
             )
 
     warnings: list[dict[str, Any]] = []
+    # Flag recognised identifier/structured labels whose value could not be extracted.
+    extracted_names = {field["field_name"] for field in fields}
+    for field_name in FIELD_PATTERNS:
+        if field_name in extracted_names:
+            continue
+        for page in pages:
+            warning = _label_present_but_unreadable(page, field_name)
+            if warning:
+                # Avoid duplicate warnings for same field/page.
+                if not any(w["warning_type"] == "extraction_uncertain" and w["page_number"] == warning["page_number"] and field_name.lower() in w["message"].lower() for w in warnings):
+                    warnings.append(warning)
+                break
+
     row_total = sum((_money(item["amount"]) or Decimal(0) for item in line_items), Decimal(0))
     totals = {f["field_name"]: _money(f["field_value"]) for f in fields}
     displayed = totals.get("displayed_total")

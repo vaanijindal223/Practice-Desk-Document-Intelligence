@@ -23,11 +23,44 @@ def isolated_config():
 def client(isolated_config):
     from fastapi.testclient import TestClient
 
-    from backend.database import init_db
+    from backend import database
     from backend.main import app
     from backend.worker import worker
 
-    init_db()
+    worker.stop()
+    database.init_db()
+    conn = database.connect()
+    try:
+        # Isolate each test's data while keeping the session-scoped DB file/schema.
+        for table in [
+            "chat_messages",
+            "chunks",
+            "extraction_flags",
+            "invoice_line_items",
+            "invoice_fields",
+            "document_pages",
+            "jobs",
+            "documents",
+            "workspace_assignments",
+            "workspaces",
+            "firm_memberships",
+            "users",
+            "firms",
+        ]:
+            conn.execute(f"DELETE FROM {table}")
+        conn.execute("DELETE FROM chunks_fts")
+        conn.commit()
+    finally:
+        conn.close()
+    upload_dir = Path(os.environ["PRACTICE_UPLOAD_DIR"])
+    if upload_dir.exists():
+        for child in upload_dir.glob("**/*"):
+            if child.is_file():
+                try:
+                    child.unlink()
+                except OSError:
+                    pass
     worker.start()
     with TestClient(app) as test_client:
         yield test_client
+    worker.stop()

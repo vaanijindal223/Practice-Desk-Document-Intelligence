@@ -35,6 +35,33 @@ def _question_terms(question: str) -> list[str]:
     return list(dict.fromkeys(terms))
 
 
+def _uncertain_field_notes(doc_ids: list[str], names: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
+    """Extraction warnings where a label was recognised but value is missing/unreliable."""
+    if not doc_ids:
+        return {}
+    conn = database.connect()
+    try:
+        placeholders = ",".join("?" for _ in doc_ids)
+        rows = conn.execute(
+            f"""SELECT document_id, page_number, flag_type, message
+                FROM extraction_flags
+                WHERE document_id IN ({placeholders}) AND flag_type='extraction_uncertain'""",
+            doc_ids,
+        ).fetchall()
+    finally:
+        conn.close()
+    notes: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        notes.setdefault(row["document_id"], []).append(
+            {
+                "page_number": row["page_number"],
+                "message": row["message"],
+                "document_name": names.get(row["document_id"], "document"),
+            }
+        )
+    return notes
+
+
 def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
     """Answer role questions (supplier/manufacturer/GSTIN) from structured fields."""
     tokens = set(re.findall(r"[a-z0-9]+", question.lower()))
@@ -56,6 +83,7 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
         ).fetchall()
     finally:
         conn.close()
+    uncertain = _uncertain_field_notes(doc_ids, names)
     texts: dict[str, str] = {}
     for row in page_rows:
         texts[row["document_id"]] = texts.get(row["document_id"], "") + "\n" + row["text"]
@@ -210,8 +238,26 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
                     f"GSTIN for the {role} ({entity}): {value} - {names.get(doc_id, 'document')} p.{page}"
                 )
             else:
+                # If the entity's document contains a recognised GSTIN label but the value
+                # could not be reliably extracted, report uncertainty (never fabricate).
+                uncertainty = None
+                for doc_id in ordered:
+                    owner = fields.get(doc_id, {}).get("vendor", (None, None))[0]
+                    if not owner or not _same_entity(owner, entity):
+                        continue
+                    for note in uncertain.get(doc_id, []):
+                        if "gstin" in note["message"].lower():
+                            uncertainty = (
+                                f"GSTIN label was recognised for the {role} ({entity}) but its value could not be "
+                                f"reliably extracted; manual verification required - "
+                                f"{note['document_name']} p.{note['page_number']}"
+                            )
+                            break
+                    if uncertainty:
+                        break
                 gstin_lines.append(
-                    f"No GSTIN for the {role} ({entity}) was found in the indexed documents."
+                    uncertainty
+                    or f"No GSTIN for the {role} ({entity}) was found in the indexed documents."
                 )
         if gstin_lines:
             return "\n".join(gstin_lines)
@@ -233,6 +279,25 @@ def _field_answer(question: str, items: list[dict[str, Any]]) -> str | None:
             lines.append(f"GSTIN on this document: {cite('gstin')}")
         if lines:
             return "\n".join(lines)
+
+    # Generic uncertainty fallback: a requested field label was recognised but its value
+    # could not be reliably extracted. Cite document/page for manual verification.
+    requested_fields = []
+    if wants_gstin:
+        requested_fields.append("gstin")
+    if wants_supplier:
+        requested_fields.append("vendor")
+    if wants_manufacturer:
+        requested_fields.append("manufacturer")
+    if requested_fields:
+        for doc_id in ordered:
+            for note in uncertain.get(doc_id, []):
+                msg = note["message"].lower()
+                if any(name in msg for name in requested_fields):
+                    return (
+                        f"A recognised identifier/field label was found but its value could not be reliably extracted; "
+                        f"manual verification required - {note['document_name']} p.{note['page_number']}. {note['message']}"
+                    )
     return None
 
 

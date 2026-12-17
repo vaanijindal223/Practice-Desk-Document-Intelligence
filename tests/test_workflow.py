@@ -248,22 +248,82 @@ def test_unfamiliar_invoice_layout(client):
 
 def test_restart_recovery_of_interrupted_job(client):
     from backend import database
-    from backend.worker import recover_interrupted_jobs
+    from backend.worker import recover_interrupted_jobs, worker
 
     headers = register(client, "restart@example.com", "Restart Firm")
     firm = client.get("/api/firms", headers=headers).json()[0]["id"]
     ws = client.post("/api/workspaces", headers=headers, params={"firm_id": firm}, json={"name": "Juniper Transit"}).json()["id"]
     doc = upload(client, headers, ws, FIXTURES / "04_OCR_And_Recovery" / "01_text_invoice.pdf")
+    assert wait_ready(client, headers, doc["id"])["status"] == "ready"
+
+    # Simulate a crash mid-processing: job left in processing with no lease.
+    worker.stop()
     conn = database.connect()
     try:
-        conn.execute("UPDATE jobs SET state='processing', stage='extraction' WHERE document_id=?", (doc["id"],))
+        conn.execute(
+            "UPDATE jobs SET state='processing', stage='extraction', lease_until=NULL WHERE document_id=?",
+            (doc["id"],),
+        )
+        conn.execute(
+            "UPDATE documents SET status='processing', stage='extraction', error=NULL WHERE id=?",
+            (doc["id"],),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    recovered = recover_interrupted_jobs()
+    assert recovered >= 1
+    queued = client.get(f"/api/documents/{doc['id']}", headers=headers).json()
+    assert queued["status"] == "queued"
+
+    # An actively leased processing job must NOT be recovered.
+    conn = database.connect()
+    try:
+        conn.execute(
+            "UPDATE jobs SET state='processing', stage='extraction', lease_until='2099-01-01T00:00:00+00:00' WHERE document_id=?",
+            (doc["id"],),
+        )
+        conn.execute("UPDATE documents SET status='processing', stage='extraction' WHERE id=?", (doc["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    assert recover_interrupted_jobs() == 0
+    still_processing = client.get(f"/api/documents/{doc['id']}", headers=headers).json()
+    assert still_processing["status"] == "processing"
+
+    # Return it to an interrupted state and confirm the restarted worker completes it once.
+    conn = database.connect()
+    try:
+        conn.execute(
+            "UPDATE jobs SET state='processing', stage='extraction', lease_until=NULL WHERE document_id=?",
+            (doc["id"],),
+        )
         conn.execute("UPDATE documents SET status='processing', stage='extraction' WHERE id=?", (doc["id"],))
         conn.commit()
     finally:
         conn.close()
     assert recover_interrupted_jobs() >= 1
-    recovered = client.get(f"/api/documents/{doc['id']}", headers=headers).json()
-    assert recovered["status"] == "queued"
+    worker.start()
+    finished = wait_ready(client, headers, doc["id"], seconds=60)
+    assert finished["status"] == "ready", finished
+
+    conn = database.connect()
+    try:
+        row = conn.execute(
+            "SELECT state, attempts FROM jobs WHERE document_id=?", (doc["id"],)
+        ).fetchone()
+        pages = conn.execute(
+            "SELECT COUNT(*) AS n FROM document_pages WHERE document_id=?", (doc["id"],)
+        ).fetchone()["n"]
+        chunks = conn.execute(
+            "SELECT COUNT(*) AS n FROM chunks WHERE document_id=?", (doc["id"],)
+        ).fetchone()["n"]
+    finally:
+        conn.close()
+    assert row["state"] == "ready"
+    assert pages > 0
+    assert chunks > 0
 
 
 def test_health(client):
@@ -407,3 +467,40 @@ def test_meridian_answers_stable_across_insertion_order(client):
         json={"question": "What is the warranty period for the office chairs?"},
     ).json()
     assert unrelated["answer"] == "Not found in the indexed documents.", unrelated
+
+
+
+def test_unreadable_identifier_label_reports_uncertainty(client):
+    """Recognised identifier labels with missing values must be flagged, not invented."""
+    import pymupdf
+
+    headers = register(client, "uncertain@example.com", "Uncertain Firm")
+    firm = client.get("/api/firms", headers=headers).json()[0]["id"]
+    ws = client.post("/api/workspaces", headers=headers, params={"firm_id": firm}, json={"name": "Juniper Transit"}).json()["id"]
+    path = Path("tests/_synthetic_unreadable_identifier.pdf")
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((50, 60), "REGISTRATION PROFILE")
+    page.insert_text((50, 100), "Legal name: Example Steel Works")
+    page.insert_text((50, 130), "GSTIN sample:")
+    page.insert_text((50, 160), "Training registry number: EX-123")
+    pdf.save(path)
+    pdf.close()
+    doc = upload(client, headers, ws, path)
+    assert wait_ready(client, headers, doc["id"])["status"] == "ready"
+    extraction = client.get(f"/api/documents/{doc['id']}/extraction", headers=headers).json()
+    fields = {f["field_name"]: f["field_value"] for f in extraction["invoice_fields"]}
+    assert "gstin" not in fields
+    uncertain = [
+        w for w in extraction["flags"]
+        if w["type"] == "extraction_uncertain" and "GSTIN" in w["message"]
+    ]
+    assert uncertain and uncertain[0]["page_number"] == 1
+    answer = client.post(
+        f"/api/workspaces/{ws}/chat",
+        headers=headers,
+        json={"question": "What is the GSTIN of Example Steel Works?"},
+    ).json()
+    assert "could not be reliably extracted" in answer["answer"]
+    assert "_synthetic_unreadable_identifier.pdf p.1" in answer["answer"]
+    assert "EX-123" not in answer["answer"]

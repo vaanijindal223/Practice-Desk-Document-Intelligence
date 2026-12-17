@@ -54,6 +54,47 @@ def show_error(exc: Exception) -> None:
     st.error(str(exc))
 
 
+DEMO_CREDENTIAL_ROWS = [
+    {"Email": "admin@juniper.demo", "Role": "Firm Owner", "Accessible Workspaces": "Juniper Transit and Meridian Venue Works"},
+    {"Email": "accountant@juniper.demo", "Role": "Accountant", "Accessible Workspaces": "Juniper Transit"},
+    {"Email": "client@juniper.demo", "Role": "Client", "Accessible Workspaces": "Juniper Transit"},
+    {"Email": "accountant@meridian.demo", "Role": "Accountant", "Accessible Workspaces": "Meridian Venue Works"},
+    {"Email": "admin@cedar.demo", "Role": "Firm Owner", "Accessible Workspaces": "Cedar Fulfilment"},
+]
+
+
+def _demo_password() -> str:
+    for key in ("DEMO_PASSWORD", "PRACTICE_DEMO_PASSWORD"):
+        try:
+            value = st.secrets.get(key, "")
+        except Exception:
+            value = ""
+        if value:
+            return str(value).strip()
+        value = os.getenv(key, "").strip()
+        if value:
+            return value
+    local_path = Path(__file__).resolve().parent.parent / ".demo_credentials.local"
+    if local_path.exists():
+        for line in local_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if line.startswith("DEMO_PASSWORD="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+def _render_demo_credentials() -> None:
+    with st.expander("Demo Credentials", expanded=True):
+        st.caption("Use the following demo credentials to explore Practice Desk.")
+        password = _demo_password()
+        if password:
+            st.markdown(f"**Shared demo password:** `{password}`")
+        else:
+            st.warning("Demo password is not configured. Set DEMO_PASSWORD in Streamlit secrets or environment variables.")
+        st.table(DEMO_CREDENTIAL_ROWS)
+        st.caption("These accounts are provided for demonstration purposes only and contain synthetic data.")
+
+
 def auth_sidebar() -> PracticeDeskApi | None:
     with st.sidebar:
         st.header("Account")
@@ -71,6 +112,7 @@ def auth_sidebar() -> PracticeDeskApi | None:
                             st.rerun()
                         except Exception as exc:
                             show_error(exc)
+                _render_demo_credentials()
             with tab_register:
                 with st.form("register_form"):
                     st.caption("Registration creates a new independent firm.")

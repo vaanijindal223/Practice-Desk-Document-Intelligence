@@ -158,7 +158,7 @@ marked otherwise. "Actual observed" reports the asserted outcome.
 | Public repository | GitHub | API `GET /repos/vaanijindal223/Practice-Desk-Document-Intelligence` | 200, `private=false`, `main` branch | **Passed:** `private=False`, `full_name=vaanijindal223/Practice-Desk-Document-Intelligence`, `default_branch=main` |
 | Frontend reachable | Streamlit Cloud | Open public URL | App UI renders | **Passed:** Browser rendered "Practice Desk", "Document intelligence for accounting practices" and the login/register form; bare HTTP client received 303 to Streamlit auth, and a cookie-jar client reached final status 200 |
 | Demo API logins | Shared private demo password | Login five demo emails, call `/me` and `/workspaces` | Correct roles and workspaces | **Passed:** Juniper admin/accountant/client, Meridian accountant, Cedar admin all logged in; roles and workspace lists matched expectations |
-| Authenticated browser walkthrough | Same credentials | Click through full UI in an automated browser | End-to-end UI interaction | **Not completed.** No automated authenticated browser login/interaction in the latest verification session; backend authentication and API behaviour were verified. See [DEMO_GUIDE.md](DEMO_GUIDE.md) for the manual evaluator walkthrough. |
+| Authenticated browser walkthrough | Same credentials | Click through full UI in an automated browser | End-to-end UI interaction | **Passed:** Browser signed in as `admin@juniper.demo` and showed Juniper Practice / owner / Juniper Transit (index v3); Dashboard showed 3 documents (3 ready); Documents opened the extraction viewer with preview/transcription/fields/line-items/flags tabs; Chat answered "Who supplied our steel stock?" with `Supplier (seller/distributor): Northforge Steelworks - 01_steel_tax_invoice.pdf p.1` (`fresh`, 5 evidence passages); Workspace Management listed `Juniper Transit (#1)`. Upload/retry were not clicked in the browser; both are covered by the automated API suite. |
 
 ## 4. Known limitations affecting evaluation
 
@@ -168,8 +168,9 @@ marked otherwise. "Actual observed" reports the asserted outcome.
    as verified.
 2. **Juniper timber-total question:** returns noisy extractive text with citations rather
    than a clean structured total. Retrieval/ranking were deliberately not changed.
-3. **Authenticated browser automation:** not completed in the latest session; UI access
-   was verified at the rendered-page level and all backend flows were verified via API.
+3. **Authenticated browser automation:** login and read-only authenticated click-through
+   are now verified (dashboard, documents/extraction, chat evidence, workspace management).
+   Upload/retry clicks were not automated in the browser; they are covered by the API suite.
 4. **Assignment-scale stack:** SQLite and one worker suit the prototype; production
    scaling design is in [HLD.md](HLD.md).
 

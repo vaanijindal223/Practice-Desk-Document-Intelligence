@@ -206,9 +206,11 @@ notices and do not affect results. Repeatable check details are in [EVALUATION.m
 2. **Juniper timber-total question.** The answer is noisy extractive text with citations
    rather than a clean structured total. Retrieval/ranking were intentionally left
    unchanged to avoid regressing other questions.
-3. **Browser automation.** Automated browser login and authenticated frontend interactions
-   were not completed in the latest verification session. Backend authentication,
-   roles, workspaces and API behaviour were verified against the deployed service.
+3. **Browser automation.** Automated browser login and authenticated click-through were
+   completed in the final end-to-end pass: sign-in, dashboard, documents/extraction
+   viewer, chat answer with evidence, and workspace management rendered correctly.
+   Upload and retry were not clicked in the browser; they remain covered by the
+   automated API suite.
 4. **Assignment-scale storage and concurrency.** SQLite with a single backend worker was
    chosen deliberately for the prototype. Production scaling would move to PostgreSQL,
    object storage for originals, a distributed queue with separate worker pools, a

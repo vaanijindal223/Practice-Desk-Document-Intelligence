@@ -112,7 +112,7 @@ verified**, **Partially implemented**, **Known limitation**.
 | 4 | Accountants switch among assigned clients; client users limited to own workspace | `accessible_workspaces()`, `require_workspace_access()`; EV-01, EV-02; browser switching not automated | Implemented but not fully verified |
 | 5 | Signup must not grant access to someone else's firm | Registration always creates a new firm; EV-01 cross-firm 403s | Implemented and verified |
 | 6 | Batches and up to 50 PDFs per client workspace; PNG/JPEG | Batch upload endpoint, `.pdf/.png/.jpg/.jpeg` + magic-byte checks, 35 MiB/250-page limits; no explicit enforced 50-document cap | Partially implemented |
-| 7 | Active firm/client clear in UI | Streamlit session-scoped firm/workspace selector and captions; page rendered in browser | Implemented but not fully verified |
+| 7 | Active firm/client clear in UI | Streamlit session-scoped firm/workspace selector and captions; authenticated browser showed Juniper Practice / owner / Juniper Transit (index v3) | Implemented and verified |
 | 8 | Server-side boundaries for files, status, extraction, chat, search, exports, citations | Every route calls `require_workspace_access`; EV-01, EV-02, EV-14 | Implemented and verified |
 | 9 | Switching clients must not reuse previous chat context | Frontend clears workspace-scoped session state; history filtered by workspace and user; not browser-automated | Implemented but not fully verified |
 | 10 | Accept PDF/PNG/JPEG; 24-page agreement; document input limits; reject unsupported/oversized/unreadable clearly | Validation in `detect_file_type()`, `MAX_UPLOAD_BYTES`, `MAX_PAGES`; 24-page agreement test; invalid inputs raise `ValueError` but are not mapped to a 4xx response | Partially implemented |
@@ -133,7 +133,7 @@ verified**, **Partially implemented**, **Known limitation**.
 | 25 | Clause buried mid-agreement, not generic early deadline; line-level match with context | Clause chunks + BM25; EV-09 (page 13) | Implemented and verified |
 | 26 | Honest no-answer; conflicts shown with citations | `NO_ANSWER`, `conflicting_deadlines`; EV-09, EV-10, EV-12 | Implemented and verified |
 | 27 | Repeatable work reuse; fresh vs reuse; scoped key, size/TTL, invalidation | `RetrievalCache`, `cache_status`; EV-13 | Implemented and verified |
-| 28 | Simple interface: upload, status, inspect, search, view evidence | Streamlit app rendered in browser; backend flows verified | Implemented but not fully verified (automated authenticated UI clicks not completed) |
+| 28 | Simple interface: upload, status, inspect, search, view evidence | Authenticated browser verified dashboard/status, extraction viewer, chat evidence and workspace management; upload/retry covered by the automated API suite | Implemented and verified |
 | 29 | Demo fixtures used; unfamiliar inputs also accepted | Fixture-driven suite plus synthetic invoice test; EV-15 | Implemented and verified |
 | 30 | At least six repeatable checks across extraction/retrieval/recovery with input, expected, observed, failure notes | 16 checks in EVALUATION.md; 22 pytest tests | Implemented and verified |
 | 31 | Two independent firms, two workspaces in one firm, separate steel answers, denial to unassigned and other-firm users, one firm querying while another uploads | EV-01, EV-02, EV-10; live logins confirmed role/workspace sets | Implemented and verified |
@@ -145,12 +145,12 @@ verified**, **Partially implemented**, **Known limitation**.
 
 ### Classification summary
 
-- **Implemented and verified:** 24 requirements (core auth/tenant isolation, extraction,
+- **Implemented and verified:** 26 requirements (core auth/tenant isolation, extraction,
   background processing, dedupe/retry/recovery, retrieval/citations/no-answer, cache,
-  tests, deployment and design deliverables).
-- **Implemented but not fully verified:** 7 requirements (workspace switching/context in
+  authenticated read-only UI click-through, tests, deployment and design deliverables).
+- **Implemented but not fully verified:** 5 requirements (workspace switching/context in
   an automated browser, handwritten content fidelity, one-vs-all-document filter, input
-  rejection UX, active-firm display, UI evidence workflow, and live role/GSTIN answers).
+  rejection UX, and live role/GSTIN answers).
 - **Partially implemented:** 4 requirements (emailed invitations, explicit 50-document
   cap, 4xx mapping for invalid uploads, highlighted crops/bboxes on every field).
 - **Known limitation:** 1 requirement — live Railway OCR manufacturer GSTIN value.
@@ -175,8 +175,10 @@ signals, capacity plan and cost trade-offs.
 2. **Juniper timber-total answer.** It produces noisy extractive text with citations
    rather than a clean structured total. Ranking was left unchanged to avoid regressions;
    future work would add a targeted numeric-total field without changing retrieval.
-3. **Authenticated browser interactions.** The latest verification confirmed the rendered
-   login page and all backend auth/API behaviour but did not automate in-app clicks.
+3. **Authenticated browser interactions.** Login and read-only click-through are now
+   verified (dashboard, documents/extraction, chat evidence, workspace management).
+   Upload/retry clicks were not automated in the browser; those flows are covered by
+   the automated API suite.
 4. **SQLite + single worker.** Correct for the prototype, not for high concurrency;
    production path documented above.
 5. **Minor gaps:** invalid uploads currently raise `ValueError` rather than a mapped 4xx;

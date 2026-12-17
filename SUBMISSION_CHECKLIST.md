@@ -12,7 +12,8 @@ Status: **complete and verified**. Application code frozen at
 - [x] Backend: https://practice-desk-document-intelligence-production.up.railway.app/health
   returned 200 with `status=ok`, `ocr_available=true`, `demo_mode=true`.
 - [x] Demo emails public; shared password supplied only in the private submission form.
-- [ ] Automated authenticated browser click-through (not completed; documented limitation).
+- [x] Automated authenticated browser click-through: login, dashboard, documents/extraction
+      viewer, chat answer with evidence and workspace management verified.
 
 ## Deliverable 2 — Public GitHub repository
 
@@ -56,6 +57,8 @@ Status: **complete and verified**. Application code frozen at
 ## Final actions
 
 - [x] Final pytest run: 22 passed, exit code 0.
+- [x] Final end-to-end pass: full suite, live backend/frontend, five demo logins, GitHub
+      and repository state, plus authenticated browser click-through all passed.
 - [x] Documentation commit created; `v1.0.0` force-updated and pushed to it.
 - [x] Local HEAD, `origin/main` and `v1.0.0` verified to point at the same final SHA.
 
@@ -64,5 +67,5 @@ Status: **complete and verified**. Application code frozen at
 1. Railway OCR cannot reliably extract the manufacturer GSTIN value; app flags uncertainty
    and cites the original document/page.
 2. Juniper timber-total answer is noisy extractive text with citations.
-3. Automated browser login/authenticated interactions not completed in latest session.
+3. Browser upload/retry clicks not automated; those flows remain covered by the API suite.
 4. SQLite + single worker chosen for scope; production scaling design documented.

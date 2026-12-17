@@ -89,9 +89,10 @@ fixture-driven workflow tests. The six warnings are third-party deprecation noti
    inventing a value.
 2. **Juniper timber-total answer.** It returns noisy extractive text with citations rather
    than a clean structured answer; retrieval/ranking were intentionally unchanged.
-3. **Automated browser login/interactions.** Not completed in the latest verification
-   session. Backend authentication, roles, workspaces and API behaviour were verified;
-   the UI login page was rendered successfully.
+3. **Automated browser login/interactions.** Completed in the final end-to-end pass:
+   sign-in, dashboard, documents/extraction viewer, chat with evidence and workspace
+   management all rendered correctly. Upload/retry were not clicked in the browser;
+   they remain covered by the automated API suite.
 4. **SQLite + single worker.** Chosen for assignment scope. Production would use
    PostgreSQL, object storage, a distributed queue with separate worker pools, a shared
    Redis cache, autoscaling and fair per-tenant scheduling (see [HLD.md](HLD.md) §7).

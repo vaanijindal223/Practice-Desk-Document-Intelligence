@@ -136,9 +136,10 @@ sequence.
 
 ## 4. Demo caveats
 
-- Automated browser login and authenticated in-app clicks were **not completed** in the
-  latest verification session. The rendered login page, backend authentication, roles,
-  workspaces and API behaviour were verified; the walkthrough above is a manual guide.
+- Automated browser login and read-only authenticated clicks were **completed** in the
+  final end-to-end pass: dashboard, documents/extraction viewer, chat with evidence and
+  workspace management rendered correctly. Upload/retry were not clicked in the browser;
+  they remain covered by the automated API suite. The walkthrough above is a manual guide.
 - The shared demo password is private. Do not enter real credentials or paste the password
   into screenshots, logs or the repository.
 - Fixture PDFs are supplied only in the invitation ZIP and are not redistributed by this

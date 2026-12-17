@@ -17,14 +17,14 @@ and verified**, **Implemented but not fully verified**, **Partially implemented*
 | Export, preview, citation authorization | `backend/routes/documents.py`, `backend/routes/chat.py` | `test_citation_export_and_preview_authorization` |
 | HLD/LLD folders and diagrams | `HLD/`, `LLD/`, top-level `HLD.md`, `LLD.md` | Files present and linked from `README.md` |
 | Repeatable evaluation | `tests/`, `EVALUATION.md` | 22 passed on four final runs; 16 documented checks |
-| Deployed demo and public repo | Streamlit Cloud, Railway, GitHub `v1.0.0` | Live health 200, frontend rendered, GitHub `private=false` |
+| Deployed demo and public repo | Streamlit Cloud, Railway, GitHub `v1.0.0` | Live health 200, frontend rendered and authenticated click-through passed, GitHub `private=false` |
 
 ## Honest classifications
 
-- **Implemented and verified:** 24 requirements.
-- **Implemented but not fully verified:** 7 requirements (browser-driven workspace
+- **Implemented and verified:** 26 requirements.
+- **Implemented but not fully verified:** 5 requirements (browser-driven workspace
   switching/context, handwritten fidelity, one-vs-all document filter, invalid-upload UX,
-  active-firm display, UI evidence workflow, live role/GSTIN answers).
+  live role/GSTIN answers).
 - **Partially implemented:** 4 requirements (emailed invitations, explicit 50-document
   cap, 4xx mapping for invalid uploads, bbox/highlight on every field).
 - **Known limitation:** 1 requirement — live Railway OCR manufacturer GSTIN value.

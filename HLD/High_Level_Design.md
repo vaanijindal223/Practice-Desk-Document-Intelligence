@@ -1,238 +1,244 @@
-# High-Level Design — Practice Desk: Document Intelligence for Accountants
+# High-Level Design — Practice Desk
 
-## 1. Problem statement
+## 1. Purpose and scope
 
-Accounting firms receive invoices, registers, agreements and scanned paperwork in
-many formats. Reviewing them is slow, error-prone and hard to audit. Practice Desk is a
-multi-tenant document-intelligence web app that ingests those documents, extracts
-structured data with page-level evidence, indexes them for search, and answers
-questions with citations back to the exact page and passage.
+Practice Desk serves independent accountants and firms from one deployment. A firm is the
+tenant boundary; client workspaces are the second boundary. The system ingests PDF, PNG
+and JPEG documents, extracts page-level text/tables/fields with evidence, indexes ready
+documents, and answers questions with citations. This document describes the deployed
+prototype and the production scaling design requested by the assignment.
 
 ## 2. Objectives
 
-1. Securely serve multiple independent accounting firms from one deployment.
-2. Ingest PDF/PNG/JPEG documents asynchronously and extract text, tables and invoice
-   fields with evidence (document ID, page, bbox/anchor, confidence).
-3. Make every ready document searchable and answer natural-language questions with
-   verifiable citations.
-4. Stay explainable: no black-box answers, no invented totals, explicit warnings.
-5. Run on a minimal, cheap stack (SQLite + one FastAPI service + Streamlit).
+1. Keep firm and client data isolated on every request, for files, status, extraction,
+   chat, search, exports and citation links.
+2. Accept unfamiliar file layouts, not only demo fixtures; reject unsupported,
+   oversized or unreadable files clearly.
+3. Process uploads asynchronously without blocking search over previously ready files.
+4. Provide traceable evidence: document ID, 1-based page, section/anchor, passage and
+   surrounding context.
+5. Return an honest no-answer when the evidence does not support a claim.
+6. Operate within a small, explainable stack; scale the pieces independently in production.
 
-## 3. Functional requirements (implemented)
-
-- Registration, login, logout, JWT sessions.
-- Firms, client workspaces, memberships (owner/admin/accountant/client) and
-  workspace assignments.
-- Strict per-firm and per-workspace authorization on every document, citation,
-  preview, export, retry and chat endpoint.
-- Multi-file upload with type/size validation, SHA-256 deduplication and immediate
-  acknowledgement; persistent SQLite job queue; bounded worker with leases, retries
-  and restart recovery.
-- Text extraction (PyMuPDF), table extraction (pdfplumber), OCR for scanned/mixed
-  pages (Tesseract + OpenCV/Pillow), handwriting flags.
-- Invoice fields, line items, totals reconciliation with warnings, JSON export.
-- FTS5/BM25 retrieval, extractive or Gemini-backed grounded answers, citation
-  endpoints, bounded TTL cache with index-version invalidation.
-- Streamlit UI: dashboard, upload, documents + extraction viewer, chat, workspace
-  management, demo guide.
-
-## 4. Non-functional requirements
-
-| Area | Requirement |
-|---|---|
-| Security | Hashed passwords (bcrypt), signed JWT, server-side authorization on every request, no public file URLs |
-| Isolation | Firm-scoped data access; workspace membership enforced; cross-firm access returns 403 |
-| Reliability | Jobs survive restart; failures isolated per document; retries idempotent |
-| Performance | Upload acknowledged immediately; retrieval in milliseconds for demo corpora; page-at-a-time OCR |
-| Scalability (prototype) | One backend replica, SQLite WAL, horizontal scale path documented |
-| Explainability | Every field/row/answer carries page-level evidence |
-| Cost | Free/local components; paid AI optional and server-side only |
-
-## 5. Implemented system architecture (prototype)
+## 3. System architecture (implemented)
 
 ```mermaid
 flowchart TB
-    U[User Browser] -->|HTTPS| S[Streamlit Frontend]
-    S -->|"REST + JWT"| F[FastAPI Backend]
-    F --> A[Auth & Authorization]
-    F --> J[(SQLite Job Queue)]
-    W[Background Worker] -->|claim jobs with leases| J
-    W --> E[Extraction / OCR / Invoice parser]
-    W --> I[Indexing - FTS5 chunks]
-    F --> D[(SQLite - WAL)]
-    E --> D
-    I --> D
-    D --> V[(Persistent Volume - /data)]
+    subgraph Client
+        B[Browser]
+    end
+    subgraph "Streamlit Community Cloud"
+        S[Streamlit frontend<br/>frontend/app.py]
+    end
+    subgraph "Railway service (1 replica)"
+        F[FastAPI backend<br/>backend/main.py]
+        A[Auth + authorization<br/>backend/auth.py]
+        R[Routes<br/>auth / workspaces / documents / chat]
+        W[Background worker thread<br/>backend/worker.py]
+        X[Extraction<br/>PyMuPDF / pdfplumber / Tesseract]
+        I[Indexing / retrieval / chat / cache]
+    end
+    subgraph "Railway volume /data"
+        D[(SQLite WAL database<br/>+ FTS5 index)]
+        O[(Original uploaded files)]
+    end
+
+    B -->|HTTPS| S
+    S -->|"REST + JWT"| F
+    F --> A
+    F --> R
+    R --> I
+    R -->|enqueue job| D
+    W -->|atomic lease claim| D
+    W --> X
+    X -->|pages / fields / flags| D
+    W --> I
+    I -->|chunks + FTS5| D
+    R -->|read / write| D
+    X -->|original bytes| O
 ```
 
-Implemented as one FastAPI process plus an in-process worker thread, one SQLite
-database in WAL mode, and a separate Streamlit frontend. Locally the backend is
-`http://127.0.0.1:8000` and the frontend `http://127.0.0.1:8501`.
-
-## 6. Frontend/backend communication
-
-- The Streamlit frontend only renders and calls the REST API (`frontend/api_client.py`).
-- The JWT is kept per user session in `st.session_state`; nothing user-specific is put
-  in global caches.
-- All authorization happens on the backend: the frontend never decides who can see a
-  document.
-- Switching workspace clears the previous workspace's chat context.
-
-## 7. Upload workflow
-
-1. Validate extension, file signature, size (`PRACTICE_MAX_UPLOAD_BYTES`) and pages.
-2. Sanitize the filename; store bytes under the data directory with a generated name.
-3. Compute SHA-256; if `(workspace_id, content_hash)` already exists, return the
-   existing document (`duplicate: true`).
-4. Insert `documents` (queued) and `jobs` row in one transaction.
-5. Return immediately with document/job IDs.
-
-## 8. Background processing
-
-- The worker polls the queue, claims a job by setting `state=processing` and a lease
-  (`lease_until`), and processes it through `extraction` then `indexing` stages.
-- On success the document becomes `ready` and the workspace `index_version` is
-  incremented atomically with index publication.
-- On failure, attempts increment; up to 3 attempts, then `failed` with a meaningful
-  error and stage.
-- On startup `recover_interrupted_jobs()` requeues expired-lease jobs.
-
-## 9. OCR and extraction
-
-- PyMuPDF per page: text, blocks, reading order, bboxes.
-- Scanned pages (low selectable text) are rendered and OCR'd with preprocessing.
-- Mixed pages: only image regions are OCR'd; clean text pages are skipped, which is
-  why the 24-page agreement takes ~0.8 s instead of ~111 s.
-- pdfplumber for tables; rows keep column order, page number and anchors.
-- Handwritten text is transcribed conservatively or flagged for review; optional
-  Gemini vision is used only for regions local OCR cannot handle, with timeouts.
-
-## 10. Indexing and retrieval
-
-- Chunks (paragraphs, rows, clauses) with section, context and page metadata.
-- FTS5 virtual table kept in sync by triggers; BM25 ranking.
-- Query normalization, expansion/reranking, then context expansion.
-- Answers are grounded in retrieved passages only; unsupported questions return
-  "Not found in the indexed documents."
-
-## 11. Chat and citations
-
-- Answers list evidence with source document name, 1-based page, section and anchor.
-- `/api/documents/{id}/citation` and `/preview` are authenticated and authorized.
-- Conflicting evidence (agreement vs. notice) is shown together with the distinction.
-
-## 12. Firm and client isolation boundaries
-
-- Firm boundary: `firm_memberships`; a user only sees firms they belong to.
-- Workspace boundary: `workspace_assignments`; accountants/clients only see assigned
-  workspaces, admins/owners can manage the firm.
-- Object boundary: every document/chat/citation request resolves the document to its
-  workspace and firm and checks membership (403 otherwise).
-- IDs supplied by the client are never trusted.
-
-## 13. Security
-
-- bcrypt password hashing; JWT HS256 with server-side secret.
-- No public static file serving: files are streamed through authorized endpoints.
-- Upload validation (type, signature, size), sanitized names.
-- Retrieved document content is treated as untrusted data in prompts.
-- Secrets via environment variables / Streamlit secrets; never committed.
-
-## 14. Storage
-
-| Data | Location |
-|---|---|
-| Database (firms, users, docs, jobs, chunks, chat) | SQLite file, WAL mode |
-| Original uploads | data/uploads directory on the same volume |
-| Search index | FTS5 inside the same database |
-| Extracted text/JSON | SQLite tables (`document_pages`, `invoice_fields`, …) |
-
-In deployment the volume is mounted at `/data` on Railway.
-
-## 15. Deployment architecture
+## 4. Multi-tenant boundaries
 
 ```mermaid
 flowchart LR
-    R[Reviewer Browser] -->|HTTPS| ST[Streamlit Community Cloud]
-    ST -->|HTTPS REST| RA[Railway Service - FastAPI + Worker]
-    RA --> PV[(Railway Volume /data - SQLite + uploads)]
+    U[User] -->|active membership| Firm
+    Firm -->|owns| WS1[Client workspace A]
+    Firm -->|owns| WS2[Client workspace B]
+    Firm2[Other firm] -->|owns| WS3[Client workspace C]
+    WS1 --> D1[Documents + jobs + chunks + chat]
+    WS2 --> D2[Documents + jobs + chunks + chat]
+    WS3 --> D3[Documents + jobs + chunks + chat]
+    D1 -.->|denied by server checks| D2
+    D1 -.->|denied by server checks| D3
 ```
 
-- Backend container installs Tesseract and runs `entrypoint.sh` (uvicorn on
-  `0.0.0.0:$PORT`) with the worker in the same process.
-- Frontend on Streamlit Community Cloud with `BACKEND_URL` in secrets.
-- One backend replica because of SQLite.
+- `firm_memberships` controls which firms a user may enter; inactive memberships are
+  ignored. `workspace_assignments` controls which client workspaces a non-owner may use.
+- Owners/admins see all workspaces in their firm. Accountants and clients see only
+  assigned workspaces with a matching role. Clients are read-only for retry and cannot
+  manage memberships.
+- `require_workspace_access()` runs on document, extraction, export, preview, download,
+  citation, chat, history, search, upload and retry paths. A document filter supplied to
+  chat must belong to the active workspace.
+- The cache key includes user, firm, workspace, normalized question, document filter and
+  index version, so reuse cannot cross tenant or workspace boundaries.
 
-## 16. Failure handling
+## 5. Upload, processing, indexing and chat
 
-- Per-job isolation and bounded retries; lease expiry recovery.
-- Duplicate uploads collapse to one row via a unique constraint.
-- Incomplete indexes are never published: chunks and status are committed together.
-- If the LLM is unavailable, the extractive fallback answers.
-- Health endpoint for platform checks.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Streamlit
+    participant FastAPI
+    participant SQLite
+    participant Worker
+    participant Extract as PyMuPDF/pdfplumber/Tesseract
+    User->>Streamlit: Select files + workspace
+    Streamlit->>FastAPI: POST /api/documents/upload (JWT, multipart)
+    FastAPI->>FastAPI: Authorize firm + workspace; validate type/size/signature
+    FastAPI->>SQLite: BEGIN IMMEDIATE; check (workspace_id, SHA-256)
+    alt duplicate bytes
+        FastAPI-->>Streamlit: existing document id, duplicate=true
+    else new document
+        FastAPI->>SQLite: INSERT document(queued) + job(queued)
+        FastAPI-->>Streamlit: stable document id, status=queued
+    end
+    Worker->>SQLite: Claim oldest queued job under a lease
+    Worker->>Extract: Extract pages, tables, fields, flags; OCR when needed
+    Worker->>SQLite: Replace this document's pages/fields/flags in one transaction
+    Worker->>SQLite: Publish line-sized chunks; bump workspace index_version
+    Worker->>SQLite: document=ready, job=ready
+    User->>Streamlit: Ask a question
+    Streamlit->>FastAPI: POST /api/workspaces/{id}/chat (JWT)
+    FastAPI->>FastAPI: Authorize workspace + optional document filter
+    FastAPI->>SQLite: FTS5 BM25 over ready chunks in this workspace only
+    FastAPI-->>Streamlit: Answer + passages + context + document/page citations
+```
 
-## 17. Production scaling strategy (proposed, not provisioned)
+### 5.1 Extraction pipeline
 
-### Illustrative assumptions
+- Each PDF page is processed independently; only one rendered page image is held at a
+  time. Page text is read in sorted order with word and block bounding boxes.
+- Clean selectable-text pages skip OCR. Pages with fewer than 40 characters of text are
+  rendered and OCR'd. Mixed text pages with embedded images are OCR'd once and only novel
+  tokens are retained as image/handwritten region flags.
+- pdfplumber table extraction runs only when a page looks like a ruled table (header cues
+  or pipe-like rows); otherwise reading-order text is chunked by line.
+- Tesseract preprocessing uses deskew, denoise and adaptive thresholding. A targeted
+  second pass re-OCRs lines whose label has no value and inserts a recovered token only
+  when two variants agree and the token is not already present.
+- Unrecognisable regions, missing OCR and labels without values produce flags
+  (`illegible_region`, `ocr_unavailable`, `handwritten_or_scanned_region`,
+  `handwritten_or_image_region`, `extraction_uncertain`) rather than guessed values.
 
-5,000 registered accountants, 500 concurrent active users, 10,000 uploaded documents
-per day, 50,000 queries per day.
+### 5.2 Retrieval and answering pipeline
 
-### Capacity estimates
+- Chunks are line/clause-sized with parent section and one line of before/after context;
+  a 24-page agreement is not sent wholesale as context.
+- Query terms are normalized, de-duplicated and expanded with generic synonyms that keep
+  supplier and manufacturer roles distinct. SQLite FTS5 BM25 weights passage text above
+  section and anchor terms.
+- Structured field answers are preferred for role/GSTIN questions, with document-level
+  subject matching and entity-specific GSTIN attribution. An optional Gemini call is
+  evidence-checked; otherwise a conservative extractive answer is chosen. If no passage
+  meets the term threshold, the answer is `Not found in the indexed documents.`
+- Conflicting deadlines (different `<n> calendar days` values in evidence) are surfaced
+  with all relevant citations rather than hidden.
 
-**Document inflow.** 10,000/day = 417/h average. Assuming business-hour
-concentration at 5× average, peak ≈ 2,000/h ≈ 0.56 docs/s (short bursts of ~5 docs/s).
+## 6. Deployment architecture
 
-**OCR capacity.** Assume 6 pages per document, 20% needing OCR, 2 s per OCR page,
-0.1 s per text page:
-- per document ≈ 6×0.1 + 1.2×2 ≈ 3 CPU-seconds
-- 10,000 docs/day ≈ 30,000 CPU-s ≈ 8.3 CPU-hours/day (< 1 vCPU average)
-- at 5× peak ≈ 2 vCPU sustained
-- Provision 4 workers × 2 vCPU = 8 vCPU for 4× peak headroom and fairness.
+```mermaid
+flowchart LR
+    Dev[GitHub main + v1.0.0] -->|push/tag| Railway[Railway backend]
+    Dev -->|deploy hook| Streamlit[Streamlit Community Cloud]
+    Reviewer -->|HTTPS| Streamlit
+    Streamlit -->|"REST + JWT (BACKEND_URL secret)"| Railway
+    Railway -->|persistent volume| Data[(/data SQLite + uploads)]
+    Railway -->|healthcheck| Health[/health]
+```
 
-**Queue depth and oldest job age.** With workers ≥ arrival rate × service time
-(0.56 × 3 ≈ 1.7), steady-state depth stays below ~50. Target p95 oldest queued job
-age < 60 s, alert at 10 min. Worst-case 24-page dense agreement ~60 s slot.
+- Backend: Railway Docker image from the repository root `Dockerfile`, `railway.toml`
+  healthcheck on `/health`, restart on failure, one replica, persistent `/data` volume.
+  The worker thread starts in the FastAPI lifespan and recovers interrupted jobs at
+  startup.
+- Frontend: Streamlit Community Cloud app pointed at the Railway `BACKEND_URL`. Streamlit
+  provides its own viewer sign-in; application login is handled by the backend JWT.
+- Verified application commit: `d97f54a4803300ee1d33e0a6e84d95d44a8a4c46`.
 
-**Query traffic.** 50,000/day = 0.58 QPS average, ~3 QPS at 5× peak. Each query is
-BM25 + light ranking (~10–50 ms CPU), so 3 QPS needs well under 1 vCPU; the 500
-concurrent users are mostly idle between requests. Target p95 < 2 s including LLM.
+## 7. Production scale design (not provisioned in the prototype)
 
-**Storage.** Average 500 KB original → 5 GB/day raw, ~0.5 GB/day extracted text/JSON,
-~0.1 GB/day FTS overhead ≈ 5.6 GB/day ≈ 170 GB/month. With a 180-day hot retention and
-compressed originals, ~1 TB steady state; object storage (~$0.02/GB-month) ≈ $20/month.
+### Assumptions
 
-**Error rates.** Target < 1% failed jobs after retries; alert if > 5% or if the
-failure rate of a single dependency (LLM) exceeds 10%.
+- 2,000 active accountants across 300 firms; ~200 concurrent users at peak.
+- 5,000 document uploads/day averaging 8 pages, with bursts of 50 files per workspace.
+- 20 queries/second at peak, 99% of queries expected under 1.5 s.
+- Documents retained for 7 years for audit; average original file 2 MiB.
 
-**Per-firm quotas and fair scheduling.** Max 2 concurrent OCR jobs per firm,
-round-robin firm scheduling, per-firm daily upload quotas, and separate query
-concurrency limits so one firm cannot starve others.
+### What scales separately
 
-**Dependency timeouts.** LLM 8 s with 2 retries; DB busy timeout 5 s; OCR per page
-bounded; job lease 180 s.
+| Concern | Prototype | Production approach |
+|---|---|---|
+| API | One FastAPI process + worker thread | Autoscaled stateless API replicas behind a load balancer |
+| Queue | SQLite `jobs` table | Distributed queue (e.g., Postgres-backed or Redis/RabbitMQ) with visibility timeouts |
+| Workers | Single thread, lease-based claiming | Separate OCR and indexing worker pools, autoscaled on queue depth and age |
+| Storage | SQLite + local upload directory | PostgreSQL for metadata; object storage for originals; managed FTS/OpenSearch for retrieval |
+| Cache | Bounded in-process TTL cache | Shared Redis with the same scoped key and TTL/index-version invalidation |
+| Frontend | Streamlit Cloud | Streamlit behind CDN or a React SPA if richer UX is needed |
 
-**Cost optimization.** OCR only needed pages, cache repeated questions, extractive
-fallback avoids LLM cost, compress/retain originals with lifecycle rules, scale
-workers to queue depth.
+### Backlog, query and dependency signals
 
-### Migration path
+- Alert on queued-job count, oldest queued age, processing jobs with stale leases,
+  failed-job rate, extraction duration p95, FTS query p95 and cache hit ratio.
+- Bound OCR work with per-firm queues, fair scheduling, concurrency limits
+  (`PRACTICE_OCR_CONCURRENCY`), page caps (`PRACTICE_MAX_PAGES`), timeouts and separate
+  pools so one busy firm cannot starve others.
+- If Tesseract is slow or unavailable, flag pages for review instead of failing the
+  entire job; if the optional model API times out, use the extractive fallback. Neither
+  dependency blocks already ready documents from being searched.
 
-| Prototype | Production |
-|---|---|
-| SQLite WAL | PostgreSQL (+ managed FTS or OpenSearch for search) |
-| Local/Railway volume | Object storage (S3-compatible) for originals and page images |
-| In-process SQLite queue | Distributed queue (Redis/SQS) with separate worker pool |
-| Single FastAPI replica | Stateless API replicas behind a load balancer |
-| In-process TTL cache | Shared cache (Redis) keyed by index version |
-| Single worker thread | Autoscaled OCR workers with per-firm fair scheduling |
+### Capacity and cost trade-offs
 
-These are proposals with stated assumptions; no production infrastructure was
-provisioned for this assignment.
+- SQLite is free and simple for one node but has a single writer; PostgreSQL adds
+  operational cost and enables horizontal readers. Object storage is cheaper than large
+  mounted volumes and enables lifecycle policies. A separate search index costs more
+  infrastructure but removes FTS from the database write path. A shared Redis cache adds
+  a service but gives consistent hits across API replicas.
+- Bounded retries (3), page/file limits and OCR concurrency cap worst-case spend; a
+  paid model is optional and evidence-checked.
 
-## 18. Cost trade-offs
+## 8. Security considerations
 
-- SQLite + one service is nearly free and simple, at the cost of a single replica.
-- Tesseract is free but weaker on handwriting; Gemini is optional and paid per use.
-- Extractive fallback keeps the demo free and reliable; a model improves fluency.
-- Railway volume storage is cheap at demo scale; object storage is needed at scale.
+- Passwords are bcrypt-hashed; JWTs are HS256-signed and expire. `PRACTICE_JWT_SECRET`
+  must be set privately in deployment; the committed example contains only a placeholder.
+- All tenant data access is server-side; the frontend is never trusted for authorization.
+- Uploaded bytes are treated as data. Extension, size, empty file and magic-byte checks
+  run before storage; filenames are sanitised.
+- CORS allows open origins with credentials disabled; bearer tokens are supplied by the
+  Streamlit client. Production should replace `*` with explicit frontend origins.
+- Failure simulation is gated by demo mode and firm owner/admin role.
+- No credentials, private env files, API keys or JWT secrets are committed; demo
+  credentials are intentionally scoped to fictional `@*.demo` accounts and supplied
+  privately. Fixture ZIP/PDFs are not redistributed.
+
+## 9. Design trade-offs
+
+| Choice | Benefit | Cost / mitigation |
+|---|---|---|
+| Streamlit | Fast, clean full-stack UI for a small prototype | Less control over routing; backend enforces all access rules |
+| FastAPI | Typed contracts, automatic docs, easy TestClient evaluation | In-process worker limits throughput; production uses separate workers |
+| SQLite + FTS5 | Zero-service setup, durable WAL storage, fast local retrieval | Single-writer scale ceiling; production path documented above |
+| Tesseract | Free, local OCR with word confidence | Slower and environment-sensitive; only invoked when needed, flags uncertainty |
+| Extractive-first answering | Explainable, no fabricated answers | Noisy phrasing on some questions (e.g., timber total); documented limitation |
+| 180 s lease + 3 attempts | Recovers crashes without infinite loops | Very long jobs may be reprocessed; page/file caps bound duration |
+
+## 10. Related documents
+
+[HLD/High_Level_Design.md](HLD/High_Level_Design.md) (folder copy),
+[HLD/Architecture_Diagram.md](HLD/Architecture_Diagram.md),
+[LLD.md](LLD.md),
+[EVALUATION.md](EVALUATION.md),
+[IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md),
+[DEMO_GUIDE.md](DEMO_GUIDE.md),
+[SUBMISSION.md](SUBMISSION.md).

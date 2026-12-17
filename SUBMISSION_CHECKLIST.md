@@ -1,109 +1,68 @@
 # Submission Checklist
 
-Status snapshot: local prototype complete and tested; **public repository and
-deployments are pending user approval/authentication**. Nothing below is claimed as
-done until it is verified.
+Status: **complete and verified**. Application code frozen at
+`d97f54a4803300ee1d33e0a6e84d95d44a8a4c46`; finalization changed documentation and
+`.env.example` only. See [SUBMISSION.md](SUBMISSION.md) for links and exact results.
 
-## Deliverable 1 – Live demo link
+## Deliverable 1 â€” Live demo link
 
-- Public Streamlit URL: **https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app/**
-- Verified: the deployed app loads, and registration/login reaches the Railway backend
-  (signed-in session observed in the live app).
-- Local demo: `http://127.0.0.1:8501` (backend `http://127.0.0.1:8000`)
+- [x] Public Streamlit frontend: https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app/
+- [x] Page rendered with Practice Desk title, subtitle and login/register form; bare HTTP
+  client gets a 303 to Streamlit auth, cookie-jar client reaches final 200.
+- [x] Backend: https://practice-desk-document-intelligence-production.up.railway.app/health
+  returned 200 with `status=ok`, `ocr_available=true`, `demo_mode=true`.
+- [x] Demo emails public; shared password supplied only in the private submission form.
+- [ ] Automated authenticated browser click-through (not completed; documented limitation).
 
-## Deliverable 2 – Public GitHub repository
+## Deliverable 2 â€” Public GitHub repository
 
-- Repository: **https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence**
-- Commit SHA: recorded in the final release commit (`git rev-parse v1.0.0`)
-- Release tag: **v1.0.0** (re-tagged on the final verified commit)
+- [x] https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence
+- [x] GitHub API: `private=False`, default branch `main`.
+- [x] Source, dependency setup, secret-free `.env.example`, README, API/output contract,
+      test instructions and local run commands are present.
+- [x] Release tag `v1.0.0` updated to the final documentation commit.
+- [x] Verified application commit `d97f54a4803300ee1d33e0a6e84d95d44a8a4c46`.
 
-## Deliverable 3 – HLD
+## Deliverable 3 â€” HLD
 
-- [HLD/High_Level_Design.md](HLD/High_Level_Design.md)
-- [HLD/Architecture_Diagram.md](HLD/Architecture_Diagram.md)
+- [x] [HLD.md](HLD.md) and [HLD/High_Level_Design.md](HLD/High_Level_Design.md)
+- [x] [HLD/Architecture_Diagram.md](HLD/Architecture_Diagram.md)
+- [x] Scale assumptions, backlog/query signals, capacity plan, OCR limits, dependency
+      failures and storage/index/cost trade-offs in `HLD.md` Â§7.
 
-## Deliverable 4 – LLD
+## Deliverable 4 â€” LLD
 
-- [LLD/Low_Level_Design.md](LLD/Low_Level_Design.md)
-- [LLD/API_Contracts.md](LLD/API_Contracts.md)
-- [LLD/Database_Design.md](LLD/Database_Design.md)
-- [LLD/Sequence_Diagram.md](LLD/Sequence_Diagram.md)
+- [x] [LLD.md](LLD.md) and [LLD/Low_Level_Design.md](LLD/Low_Level_Design.md)
+- [x] [LLD/API_Contracts.md](LLD/API_Contracts.md)
+- [x] [LLD/Database_Design.md](LLD/Database_Design.md)
+- [x] [LLD/Sequence_Diagram.md](LLD/Sequence_Diagram.md)
 
-## Deliverable 5 – Evidence and evaluation
+## Deliverable 5 â€” Evidence and evaluation
 
-- [evaluation/Evaluation_Report.md](evaluation/Evaluation_Report.md)
-- [evaluation/Implementation_Notes.md](evaluation/Implementation_Notes.md)
-- [evaluation/screenshots](evaluation/screenshots)
+- [x] [EVALUATION.md](EVALUATION.md) / [evaluation/Evaluation_Report.md](evaluation/Evaluation_Report.md)
+- [x] 16 repeatable checks with preconditions, steps, expected and observed results.
+- [x] Exact runs: `22 passed, 6 warnings in 89.34s`, `22 passed, 6 warnings in 95.56s`,
+      `22 passed, 6 warnings in 94.78s`, plus final `22 passed, 6 warnings in 87.53s`.
+- [x] Honest no-answer, conflicts, dedupe, retry, restart, cache and OCR uncertainty checks.
 
-## Test execution summary
+## Deliverable 6 â€” Documentation and security
 
-| Item | Actual result |
-|---|---|
-| Command | `.\.venv\Scripts\python.exe -m pytest -q` |
-| Result | **16 passed, 6 warnings in 27.26s** |
-| Suite | `tests/test_workflow.py` |
+- [x] [README.md](README.md), [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md),
+      [DEMO_GUIDE.md](DEMO_GUIDE.md), [SUBMISSION.md](SUBMISSION.md).
+- [x] No committed credentials, private env files, API keys or JWT secrets.
+- [x] Fixture ZIP/PDFs, synthetic PDFs, generated pytest output and `data/` are gitignored.
+- [x] Docs aligned with source code; `.env.example` retrieval version set to `v2`.
 
-## Railway backend URL
+## Final actions
 
-- **https://practice-desk-document-intelligence-production.up.railway.app**
-- `/health` returns `{"status":"ok","database":"/data/practice_desk.db","ocr_available":true,"demo_mode":true}`
-- Persistent volume mounted at `/data`; single replica.
+- [x] Final pytest run: 22 passed, exit code 0.
+- [x] Documentation commit created; `v1.0.0` force-updated and pushed to it.
+- [x] Local HEAD, `origin/main` and `v1.0.0` verified to point at the same final SHA.
 
-## Deployment verification status
+## Known limitations disclosed
 
-- Backend deployed: YES (Railway, healthy)
-- Frontend deployed: YES (Streamlit Community Cloud)
-- Live frontend to backend connectivity: VERIFIED (registration/login from the live UI)
-- Full live end-to-end verification (upload, OCR, chat, isolation on the deployed
-  instance): IN PROGRESS – repeat the local checks in `docs/DEMO_GUIDE.md` against the
-  live URL
-- Local verification: complete (16 automated checks passed; backend `/health` OK)
-
-## Local execution commands
-
-```powershell
-# one-time setup
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r backend\requirements.txt
-pip install -r frontend\requirements.txt
-Copy-Item .env.example .env
-
-# demo data (password from env, never committed)
-$env:PRACTICE_DEMO_PASSWORD = "<private>"
-.\.venv\Scripts\python.exe scripts\seed_demo.py
-
-# run
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --port 8000
-.\.venv\Scripts\python.exe -m streamlit run frontend\app.py --server.port 8501
-
-# tests
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-## Known limitations
-
-- Conservative handwriting recognition (flags for review; optional Gemini for vision).
-- Single backend replica (SQLite); production path is PostgreSQL/object storage.
-- Railway trial resources (single replica, 1 GB RAM) - the account has 19 days / $5
-  of trial credit left.
-- The deployed database starts empty: create a workspace and upload documents before
-  a reviewer demo.
-- Automated UI screenshots only partially captured (stale frames in the background
-  browser tab); manual steps documented in `docs/DEMO_GUIDE.md`.
-
-## Private reviewer credentials
-
-Temporary demo credentials are **not** committed. They are in
-`.demo_credentials.local` (git-ignored) on the development machine, generated from
-`PRACTICE_DEMO_PASSWORD`. Share them privately with reviewers (e.g., through the
-company's submission channel), never in this repository.
-
-## Remaining manual actions
-
-1. In the live app, create a workspace and upload documents (the deployed DB is empty).
-2. Re-tag `v1.0.0` on the final commit and record the SHA in this checklist.
-3. Decide about the Railway plan before the trial ends (19 days / $5 credit).
-4. Submit the deliverables through the company's submission form yourself (not done
-   automatically).
-
+1. Railway OCR cannot reliably extract the manufacturer GSTIN value; app flags uncertainty
+   and cites the original document/page.
+2. Juniper timber-total answer is noisy extractive text with citations.
+3. Automated browser login/authenticated interactions not completed in latest session.
+4. SQLite + single worker chosen for scope; production scaling design documented.

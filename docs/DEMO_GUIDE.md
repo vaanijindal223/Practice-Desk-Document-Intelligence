@@ -1,107 +1,147 @@
-# Demo Guide (8–10 minutes)
+# Demo Guide — Practice Desk (8–10 minutes)
 
-Demo accounts and the password are provided privately in `.demo_credentials.local`
-(never in the repository). Account emails used below are examples from the seed
-script; check that file for the actual temporary credentials.
+**Live app:** https://practice-desk-document-intelligence-twok7nif5z7v6qpo3yeptm.streamlit.app/
+**Backend health:** https://practice-desk-document-intelligence-production.up.railway.app/health
+**Repository:** https://github.com/vaanijindal223/Practice-Desk-Document-Intelligence
 
-**Use the right account for each firm:** Juniper Transit and Meridian Venue Works are
-seen by `admin@juniper.demo`; **Cedar Fulfilment must be accessed with the separate
-Cedar firm account (`admin@cedar.demo`)** - the Juniper administrator cannot see
-Cedar's workspace.
+## 1. Login instructions
 
-## Preparation
+1. Open the live app URL. Streamlit Community Cloud may first show its own sign-in;
+   continue to the Practice Desk login form.
+2. Enter one of the demo emails below and the shared temporary demo password. The
+   password is provided **only in the private submission form**, is stored only in the
+   gitignored `.demo_credentials.local`, and is never committed to the repository.
+3. Select the active firm/client workspace in the sidebar after login. The app clears
+   chat context when the workspace changes.
 
-1. Backend running: `uvicorn backend.main:app --port 8000`
-2. Frontend running: `streamlit run frontend/app.py --server.port 8501`
-3. Fixtures extracted and imported (`scripts/import_fixtures.py`), with a few
-   documents kept aside for live upload:
-   - `01_Juniper_Transit/03_safety_footwear_invoice.pdf` (text invoice)
-   - `01_Juniper_Transit/02_timber_handwritten_scan.pdf` (scanned/handwritten)
-   - `04_OCR_And_Recovery/corrupted_invoice_expected_failure.pdf` (damaged PDF)
+| Account | Firm | Workspace access | Use for |
+|---|---|---|---|
+| `admin@juniper.demo` | Juniper Practice (owner) | Juniper Transit, Meridian Venue Works | Steel/timber/shoes, supplier/manufacturer/GSTIN, upload/retry demos |
+| `accountant@juniper.demo` | Juniper Practice (accountant) | Juniper Transit | Accountant view |
+| `client@juniper.demo` | Juniper Practice (client) | Juniper Transit | Read-only client view; retry denied |
+| `accountant@meridian.demo` | Juniper Practice (accountant) | Meridian Venue Works | Steel/manufacturer comparison |
+| `admin@cedar.demo` | CedarPracticeB (separate firm, owner) | Cedar Fulfilment | Agreement deadline and tenant isolation |
 
-## The demo
+**Important:** Juniper Transit and Meridian Venue Works belong to Juniper Practice;
+Cedar Fulfilment belongs to a different firm. Use `admin@cedar.demo` for Cedar. The Juniper
+admin cannot see Cedar's workspace.
 
-### 1. Login and context (30 s)
-1. Open http://127.0.0.1:8501 and log in as `admin@juniper.demo`.
-2. Point out the sidebar: active firm **Juniper Practice**, active workspace
-   **Juniper Transit**, index version.
-3. Explain: firms → client workspaces → roles; the JWT is per browser session.
+## 2. Evaluator walkthrough
 
-### 2. Dashboard (20 s)
-Show total / ready / queued-processing / failed counts and recent uploads.
+### Step 1 — Context and tenant isolation (1 minute)
 
-### 3. Upload a text invoice (60 s)
-1. Go to **Upload Documents**, choose Juniper Transit.
-2. Upload `03_safety_footwear_invoice.pdf`.
-3. Note the immediate acknowledgement with document ID and status `queued`.
-4. Go to **Documents**: status moves queued → processing → ready (extraction →
-   indexing stages).
+1. Log in as `admin@juniper.demo`; note the active firm and workspace shown in the UI.
+2. Show that Juniper Transit and Meridian Venue Works are both available.
+3. Log in as `admin@cedar.demo`; show that only Cedar Fulfilment is available.
+4. Ask the steel question in Meridian as Juniper admin, then switch to Juniper Transit and
+   ask the same question: the answers differ because the indexed documents differ.
+5. Backend verification already performed: five demo logins returned the expected roles
+   and workspace lists; cross-firm document reads returned 403 in automated tests.
 
-### 4. Inspect extraction (90 s)
-1. Select the document, click **Inspect extraction**.
-2. Show the page selector, **Original preview**, **Transcription**, **Invoice fields**,
-   **Line items** (more than 10 rows, each with page and anchor),
-   **Warnings / flags**, and **Export JSON**.
-3. Point out the vendor value: `Dockstep Industrial Footwear`.
-4. Highlight: missing values are null, and the displayed total is never rewritten.
+### Step 2 — Juniper Transit: selectable text, scan and evidence (2 minutes)
 
-### 5. Upload a scanned/handwritten invoice (60 s)
-Upload `02_timber_handwritten_scan.pdf`. When ready, inspect it: OCR text includes
-"timber", and the handwritten region is flagged for review instead of being invented.
+Ask these in the **Juniper Transit** workspace:
 
-### 6. Long agreement question with citations (90 s)
-In the Cedar Fulfilment workspace (log in as the Cedar admin) ask:
+| Question | Expected answer and citation |
+|---|---|
+| "Who supplied our steel stock?" | **Northforge Steelworks** — `01_steel_tax_invoice.pdf p.1` (`Northforge Steelworks - 01_steel_tax_invoice.pdf p.1`) |
+| "Who supplied the timber?" | **Cedarline Timber Company** — scanned `02_timber_handwritten_scan.pdf p.1` (OCR) |
+| "Who supplied the safety shoes?" | **Dockstep Industrial Footwear** — `03_safety_footwear_invoice.pdf p.1` |
+| "What GSTIN is listed for the timber supplier?" | GSTIN label from the scanned timber document, cited to `02_timber_handwritten_scan.pdf p.1`. OCR can be noisy on this handwritten scan; open the original page preview to verify. |
+| "What is the GSTIN of Dockstep Industrial Footwear?" | `05DEMOX0119D1ZX - 03_safety_footwear_invoice.pdf p.1` |
 
-> What is the claim deadline for a delayed temperature-controlled shipment?
+Open a cited page via the citation/preview link to show the original evidence. Then open
+the document's **Extraction** view to show page transcription, invoice fields, line items
+and any OCR/handwritten-region flags.
 
-Expected: the answer states the 14-day deadline, cites the 24-page vendor agreement
-**page 13**, and warns of a conflict because the cold-chain service notice states a
-different deadline. Open the citation/preview to show the exact page.
+> **Known limitation:** the Juniper "total timber" question returns noisy extractive text
+> with citations rather than a clean structured total. Cite this honestly rather than
+> presenting it as a verified total.
 
-### 7. Honest no-answer (20 s)
-In the same workspace ask:
+### Step 3 — Meridian Venue Works: supplier vs manufacturer and GSTIN (2 minutes)
 
-> Who supplied our steel stock?
+Log in as `admin@juniper.demo` (or `accountant@meridian.demo`) and select
+**Meridian Venue Works**:
 
-Expected: exactly **"Not found in the indexed documents."**
+| Question | Expected answer and citation |
+|---|---|
+| "Who supplied our steel?" | **Rivetlane Metals Distribution** — `01_steel_distributor_invoice.pdf p.1` |
+| "Who manufactured the steel?" | **Arcbeam Rolling Works** — registration evidence (`03_manufacturer_registration_scan.pdf`) |
+| "Are the supplier and manufacturer the same company?" | **No** — supplier Rivetlane Metals Distribution, manufacturer Arcbeam Rolling Works, each with its own citation |
+| "What is the supplier's GSTIN?" | `05DEMOX0071R1ZX - 01_steel_distributor_invoice.pdf p.1`; distributor GSTIN only |
+| "What is the manufacturer's GSTIN?" | **Live demo:** the label is recognised but the value could not be reliably extracted; answer cites `03_manufacturer_registration_scan.pdf p.1` for manual verification. **Locally:** OCR reads `OSDEMOX0105A1ZX` and the automated suite asserts it. |
+| "What is the warranty period for the office chairs?" | `Not found in the indexed documents.` |
 
-### 8. Duplicate upload (30 s)
-Upload `04_OCR_And_Recovery/01_text_invoice.pdf`, then upload it again. The second
-response returns the same document ID with `duplicate: true` and no new search record.
+This is the core demonstration that GSTIN attribution follows the entity: the distributor's
+GSTIN is never returned as the manufacturer's.
 
-### 9. Damaged PDF and isolation (45 s)
-Upload `corrupted_invoice_expected_failure.pdf`: it ends `failed` with an error and a
-stage, while previously indexed documents remain searchable.
+### Step 4 — Cedar Fulfilment: buried clause and conflict (2 minutes)
 
-### 10. Retry after a controlled transient failure (45 s)
-As an admin in demo mode, upload a valid file with the transient-failure option
-enabled. Show the retry, then that the document ends `ready` with no duplicated index
-entries (one page, one record).
+Log in as `admin@cedar.demo`, select **Cedar Fulfilment**, and ask:
 
-### 11. Cache hit and invalidation (45 s)
-1. Ask the same question twice: the second shows **cache hit** with a small elapsed
-   time.
-2. Upload and index a new document, ask again: the answer is recomputed as **fresh**
-   because the workspace index version changed.
+> "What is the claim deadline for a delayed temperature-controlled shipment?"
 
-### 12. Isolation (45 s)
-Open a second browser session as a Meridian or Cedar user:
-1. Try to open a Juniper document URL/citation → **403**.
-2. Same firm but unassigned accountant → the workspace is not listed and direct access
-   is 403.
+Expected: **14 calendar days**, cited to `02_vendor_agreement_24_pages.pdf p.13`
+(Section 13, Schedule C), which overrides the generic 30-day rule on page 1. The service
+notice (`01_cold_chain_service_notice.pdf p.1`) explicitly says it does not state or change
+the filing deadline. The answer marks `conflicting=true` and shows multiple citations so
+the reviewer can see why the specific rule matters.
 
-### 13. Wrap-up (20 s)
-Mention: 14 automated checks passed in 28.24 s, HLD/LLD documents, and the Railway +
-Streamlit deployment plan.
+Ask also:
 
-## Shorter fallback (3 minutes)
+> "Who supplied our steel stock?" → `Not found in the indexed documents.` (Cedar has no steel documents.)
 
-Login → Documents (status) → Inspect extraction (rows + warnings) → Cedar agreement
-question with page-13 citation → no-answer question → cross-firm 403.
+### Step 5 — Batch upload and asynchronous processing (2 minutes)
 
-## Screenshot status
+1. As `admin@juniper.demo`, upload two files at once into Juniper Transit, for example
+   `03_safety_footwear_invoice.pdf` (text invoice) and
+   `02_timber_handwritten_scan.pdf` (scan). The upload returns document IDs immediately.
+2. Show the status list: **Queued → Processing → Ready**, with a stage such as
+   `extraction` or `indexing`. Ask a question about an already indexed document while the
+   new file is processing: existing results remain available.
+3. When the new document reaches **Ready**, ask a question that only it can answer and
+   show that it is now searchable.
+4. Re-upload the identical safety-footwear file: the response reports `duplicate=true`
+   and reuses the original ID; there is no second searchable record. Upload a different
+   PDF renamed to the same filename: it becomes a new document (SHA-256 is computed from
+   bytes, not the filename).
 
-Automated captures succeeded for login, dashboard and the Documents page
-(`evaluation/screenshots/`). The in-app browser later returned stale frames from the
-background tab, so the remaining states should be captured manually with the steps
-above (Windows Snipping Tool or `Win+PrtSc`).
+### Step 6 — Failed document recovery (1 minute)
+
+1. Upload `corrupted_invoice_expected_failure.pdf` (from the supplied OCR/recovery
+   fixtures) into Juniper Transit.
+2. It reaches **Failed** with an error and an `extraction` stage, while previously ready
+   documents remain searchable.
+3. Click **Retry** on a failed document as an owner/admin: the job resets to queued with
+   attempts zero, only that document's derived output is cleared, and it reprocesses.
+   Client users are denied retry (403).
+
+### Step 7 — OCR uncertainty (1 minute)
+
+1. Open the extracted view of a scanned document and show the flags, for example
+   `handwritten_or_scanned_region` / `illegible_region` and `extraction_uncertain`.
+2. Ask the manufacturer GSTIN question in Meridian: on the live deployment the answer
+   says the recognised label's value could not be reliably extracted and cites
+   `03_manufacturer_registration_scan.pdf p.1`. No value is invented.
+3. Explain that local OCR reads the value in the test suite; the deployed OCR environment
+   is less reliable on that scan, so the application flags it for manual verification.
+
+## 3. Repeated questions to verify cache behaviour
+
+Ask "Who supplied the dock labels?" twice in a workspace where the dock-label text
+invoice is ready. The first response reports `fresh`, the second `cache_hit`. Upload
+another document, wait for it to become ready, and ask again: the response is `fresh`
+again because the workspace index version changed. The automated test asserts this exact
+sequence.
+
+## 4. Demo caveats
+
+- Automated browser login and authenticated in-app clicks were **not completed** in the
+  latest verification session. The rendered login page, backend authentication, roles,
+  workspaces and API behaviour were verified; the walkthrough above is a manual guide.
+- The shared demo password is private. Do not enter real credentials or paste the password
+  into screenshots, logs or the repository.
+- Fixture PDFs are supplied only in the invitation ZIP and are not redistributed by this
+  repository. Synthetic test PDFs are generated locally by the test suite.
+- For the full check-by-check evidence, see [EVALUATION.md](EVALUATION.md); for the
+  requirement audit, see [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md).

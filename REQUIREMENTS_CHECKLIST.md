@@ -1,26 +1,33 @@
 # Requirements Checklist
 
-| Requirement | Implementation file(s) | Verification |
+The authoritative 36-row requirement-by-requirement audit, classified as **Implemented
+and verified**, **Implemented but not fully verified**, **Partially implemented** or
+**Known limitation**, is in [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) §8.
+
+## Evidence index
+
+| Assignment area | Implementation | Verification |
 |---|---|---|
-| Read 4-page assignment PDF | `assignment_text.txt` (working note) | Manual read complete |
-| Extract supplied ZIP and inspect fixtures | `fixtures_extracted/` | README and file listing inspected |
-| User registration/login/logout, JWT, secure hashing | `backend/auth.py`, `backend/routes/auth.py` | Pytest + live API |
-| Firms, workspaces, roles, assignments, strict isolation | `backend/models.py`, `backend/routes/workspaces.py`, `backend/database.py` | Pytest authorization checks |
-| Upload PDF/PNG/JPEG, multiple files, size/type/signature validation | `backend/routes/documents.py`, `backend/services/extraction.py` | Pytest + live upload |
-| SHA-256 dedupe within workspace, unique constraint | `backend/routes/documents.py`, `backend/database.py` | Pytest duplicate upload |
-| Persistent job queue, worker, retries, lease/restart recovery | `backend/worker.py`, `backend/database.py` | Pytest restart/retry checks |
-| PyMuPDF text/blocks/bboxes, pdfplumber tables | `backend/services/extraction.py` | Pytest selectable-text fixture |
-| OCR scanned/mixed pages via Tesseract + preprocessing | `backend/services/ocr.py` | Pytest scanned fixture |
-| Invoice fields/rows/totals/warnings with evidence | `backend/services/invoice_parser.py` | Pytest structured output |
-| FTS5 indexing + atomic index version | `backend/services/indexing.py`, `backend/database.py` | Pytest cache invalidation |
-| BM25 retrieval, query normalization/expansion, context | `backend/services/retrieval.py` | Pytest clause retrieval |
-| Evidence-grounded chat + extractive fallback | `backend/services/chat.py` | Pytest no-answer and citations |
-| Bounded TTL/LRU cache scoped by tenant/workspace/filter/version | `backend/services/cache.py`, `backend/services/chat.py` | Pytest cache hit/invalidation |
-| Authenticated citations and document preview | `backend/routes/documents.py`, `backend/routes/chat.py` | Pytest + live |
-| Streamlit UI pages and session-scoped token | `frontend/app.py`, `frontend/api_client.py` | Live browser checks |
-| Seed demo firms/workspaces/users | `scripts/seed_demo.py` | Idempotent seed run |
-| Automated evaluation checks (≥6) | `tests/`, `scripts/run_evaluation.py` | Pytest execution |
-| HLD docs + Mermaid | `HLD/` | Document review |
-| LLD docs + Mermaid | `LLD/` | Document review |
-| README, demo guide, interview guide, submission checklist | `README.md`, `docs/`, `SUBMISSION_CHECKLIST.md` | Document review |
-| GitHub repo, Railway backend, Streamlit Cloud frontend | Deployment guides + manual account steps | Requires user login/approval |
+| Signup, firms, workspaces, roles, tenant isolation | `backend/routes/auth.py`, `backend/routes/workspaces.py`, `backend/auth.py` | `test_register_login_and_workspace_isolation`, `test_same_firm_unassigned_user_denied`, `test_client_and_unassigned_access_denied`, live demo logins |
+| Upload validation, batches, dedupe | `backend/routes/documents.py`, `backend/services/extraction.py` | `test_selectable_text_invoice_extraction`, `test_duplicate_and_same_filename_different_content`, `test_unfamiliar_invoice_layout` |
+| Background jobs, leases, retries, restart recovery | `backend/worker.py`, `backend/database.py` | `test_damaged_pdf_failure_isolation_and_retry`, `test_transient_failure_and_safe_retry`, `test_restart_recovery_of_interrupted_job` |
+| Extraction, tables, OCR, uncertainty | `backend/services/extraction.py`, `backend/services/ocr.py`, `backend/services/invoice_parser.py` | `test_scanned_invoice_and_handwritten_flag`, `test_unreadable_identifier_label_reports_uncertainty`, `tests/test_ocr_recovery.py` |
+| Retrieval, long agreement, no-answer, conflicts | `backend/services/indexing.py`, `backend/services/retrieval.py`, `backend/services/chat.py` | `test_dense_register_and_long_agreement_retrieval`, `test_natural_language_supplier_question`, `test_meridian_answers_stable_across_insertion_order` |
+| Cache reuse and invalidation | `backend/services/cache.py`, `backend/services/chat.py` | `test_cache_hit_and_invalidation` |
+| Export, preview, citation authorization | `backend/routes/documents.py`, `backend/routes/chat.py` | `test_citation_export_and_preview_authorization` |
+| HLD/LLD folders and diagrams | `HLD/`, `LLD/`, top-level `HLD.md`, `LLD.md` | Files present and linked from `README.md` |
+| Repeatable evaluation | `tests/`, `EVALUATION.md` | 22 passed on four final runs; 16 documented checks |
+| Deployed demo and public repo | Streamlit Cloud, Railway, GitHub `v1.0.0` | Live health 200, frontend rendered, GitHub `private=false` |
+
+## Honest classifications
+
+- **Implemented and verified:** 24 requirements.
+- **Implemented but not fully verified:** 7 requirements (browser-driven workspace
+  switching/context, handwritten fidelity, one-vs-all document filter, invalid-upload UX,
+  active-firm display, UI evidence workflow, live role/GSTIN answers).
+- **Partially implemented:** 4 requirements (emailed invitations, explicit 50-document
+  cap, 4xx mapping for invalid uploads, bbox/highlight on every field).
+- **Known limitation:** 1 requirement — live Railway OCR manufacturer GSTIN value.
+
+See [EVALUATION.md](EVALUATION.md) and [SUBMISSION.md](SUBMISSION.md) for observed results
+and submission status.
